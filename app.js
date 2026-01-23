@@ -240,12 +240,25 @@ function renderGallery() {
     const item = document.createElement("div");
     item.className = "gallery-item";
 
-    const label = document.createElement("div");
-    label.className = "snapshot-id";
-    label.textContent = `ID ${snap.id.toString().padStart(3, "0")}`;
+    const idLabel = document.createElement("div");
+    idLabel.className = "snapshot-id";
+    idLabel.textContent = `ID ${snap.id.toString().padStart(3, "0")}`;
+
+    const timeLabel = document.createElement("div");
+    timeLabel.className = "snapshot-time";
+    const d = new Date(snap.timestamp);
+    const dateStr = `${d.getFullYear()}-${(d.getMonth() + 1)
+      .toString()
+      .padStart(2, "0")}-${d.getDate().toString().padStart(2, "0")}`;
+    const timeStr = `${d.getHours().toString().padStart(2, "0")}:${d
+      .getMinutes()
+      .toString()
+      .padStart(2, "0")}:${d.getSeconds().toString().padStart(2, "0")}`;
+    timeLabel.textContent = `${dateStr} ${timeStr}`;
 
     item.appendChild(snap.canvas);
-    item.appendChild(label);
+    item.appendChild(idLabel);
+    item.appendChild(timeLabel);
     galleryGrid.appendChild(item);
   });
 }
