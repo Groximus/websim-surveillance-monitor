@@ -27,8 +27,13 @@ class MotionTracker {
     this.motionBlockSize = 4;
     this.minRegionBlocks = 12; // require larger regions to reduce noise
     this.matchDistance = 100;
-    // Allow subjects to persist longer when not seen
-    this.maxMissedFrames = 60;
+
+    // Missed-frame handling:
+    // - Interior subjects can be kept much longer (for still people)
+    // - Edge-near subjects are dropped sooner (people exiting frame)
+    this.maxMissedFramesEdge = 45;       // ~1.5s at 30fps
+    this.maxMissedFramesInterior = 900;  // ~30s at 30fps
+    this.edgeMarginRatio = 0.12;         // 12% of width/height from edges
     this.maxDetectionsPerRegion = 1;
 
     // Extra filters
@@ -486,15 +491,32 @@ class MotionTracker {
       if (!s.active) continue;
       if (s.lastSeen !== now) {
         s.missedFrames = (s.missedFrames || 0) + 1;
-        if (s.missedFrames > this.maxMissedFrames) {
+
+        // Decide whether this subject is near the edge or in the interior
+        const cx = s.x + s.w / 2;
+        const cy = s.y + s.h / 2;
+        const marginX = this.width * this.edgeMarginRatio;
+        const marginY = this.height * this.edgeMarginRatio;
+
+        const nearLeft = cx < marginX;
+        const nearRight = cx > this.width - marginX;
+        const nearTop = cy < marginY;
+        const nearBottom = cy > this.height - marginY;
+        const isNearEdge = nearLeft || nearRight || nearTop || nearBottom;
+
+        const limit = isNearEdge
+          ? this.maxMissedFramesEdge
+          : this.maxMissedFramesInterior;
+
+        if (s.missedFrames > limit) {
           s.active = false;
         }
       }
     }
 
-    // If we've gone a long time with no detections at all,
-    // consider all remaining tracks as lost.
-    if (this.noDetectionFrames > this.maxMissedFrames) {
+    // If we've gone a very long time with absolutely no detections,
+    // consider all remaining tracks as lost (scene is empty).
+    if (this.noDetectionFrames > this.maxMissedFramesInterior) {
       for (const s of this.subjects) {
         if (s.active) {
           s.active = false;
