@@ -5,8 +5,8 @@ class MotionTracker {
     this.width = width;
     this.height = height;
 
-    // Processing resolution (lower for speed)
-    this.procWidth = 160;
+    // Processing resolution (lower for speed) - slightly smaller for faster processing
+    this.procWidth = 120;
     this.procHeight = Math.round((height / width) * this.procWidth);
 
     this.offscreen = document.createElement("canvas");
@@ -23,22 +23,22 @@ class MotionTracker {
     this.noDetectionFrames = 0;
 
     // Parameters
-    this.diffThreshold = 30; // pixel difference threshold 0-255
-    this.motionBlockSize = 4;
-    this.minRegionBlocks = 12; // require larger regions to reduce noise
-    this.matchDistance = 100;
+    this.diffThreshold = 28; // slightly more sensitive to keep motion blobs connected
+    this.motionBlockSize = 6; // larger blocks: fewer cells to process -> faster
+    this.minRegionBlocks = 8; // allow regions to form with fewer blocks
+    this.matchDistance = 110;
 
     // Missed-frame handling:
     // - Interior subjects can be kept much longer (for still people)
     // - Edge-near subjects are dropped sooner (people exiting frame)
-    this.maxMissedFramesEdge = 45;       // ~1.5s at 30fps
+    this.maxMissedFramesEdge = 150;      // keep edge subjects longer (~5s at 30fps)
     this.maxMissedFramesInterior = 900;  // ~30s at 30fps
     this.edgeMarginRatio = 0.12;         // 12% of width/height from edges
     this.maxDetectionsPerRegion = 1;
 
     // Extra filters
-    this.minBoxAreaRatio = 0.01; // min box area relative to frame (1%)
-    this.maxBoxAreaRatio = 0.8;  // discard almost-full-frame blobs
+    this.minBoxAreaRatio = 0.008; // allow slightly smaller blobs, we will expand them
+    this.maxBoxAreaRatio = 0.85;  // discard almost-full-frame blobs
   }
 
   /**
@@ -226,16 +226,16 @@ class MotionTracker {
       const cx = candidate.x + candidate.w / 2;
       const cy = candidate.y + candidate.h / 2;
 
-      // Inflate factors: taller and slightly wider
-      const inflateH = 1.9;
-      const inflateW = 1.35;
+      // Inflate factors: much taller and wider so we cover most of the person
+      const inflateH = 2.4;
+      const inflateW = 1.6;
 
       let newH = candidate.h * inflateH;
       let newW = candidate.w * inflateW;
 
       // Clamp maximum size so we don't span the whole frame
       const maxH = frameH * 0.98;
-      const maxW = frameW * 0.9;
+      const maxW = frameW * 0.95;
       if (newH > maxH) newH = maxH;
       if (newW > maxW) newW = maxW;
 
@@ -577,9 +577,42 @@ class MotionTracker {
         const nearBottom = cy > this.height - marginY;
         const isNearEdge = nearLeft || nearRight || nearTop || nearBottom;
 
-        const limit = isNearEdge
+        let limit = isNearEdge
           ? this.maxMissedFramesEdge
           : this.maxMissedFramesInterior;
+
+        // Subjects that have been around for a while get an extra "stillness" grace period
+        const seenDuration = (now - s.startedAt) / 1000;
+        if (seenDuration > 5 && !isNearEdge) {
+          limit *= 1.8;
+        }
+
+        // If we are close to dropping this subject, do a last, more generous check:
+        // see if any current detection is close enough and pull it back instead of losing it.
+        const dropWarningRatio = 0.8;
+        if (s.missedFrames > limit * dropWarningRatio && boxes.length > 0) {
+          let bestBox = null;
+          let bestDist = Infinity;
+          for (const b of boxes) {
+            const d = this._boxDistance(s, b);
+            if (d < bestDist) {
+              bestDist = d;
+              bestBox = b;
+            }
+          }
+          const relaxedDistance = this.matchDistance * 2.0;
+          if (bestBox && bestDist < relaxedDistance) {
+            const alpha = 0.6;
+            s.x = alpha * bestBox.x + (1 - alpha) * s.x;
+            s.y = alpha * bestBox.y + (1 - alpha) * s.y;
+            s.w = alpha * bestBox.w + (1 - alpha) * s.w;
+            s.h = alpha * bestBox.h + (1 - alpha) * s.h;
+            s.lastSeen = now;
+            s.missedFrames = 0;
+            s.active = true;
+            continue;
+          }
+        }
 
         if (s.missedFrames > limit) {
           s.active = false;
