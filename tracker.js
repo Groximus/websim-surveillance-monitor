@@ -25,7 +25,7 @@ class MotionTracker {
     this.diffThreshold = 30; // pixel difference threshold 0-255
     this.motionBlockSize = 4;
     this.minRegionBlocks = 12; // require larger regions to reduce noise
-    this.matchDistance = 70;
+    this.matchDistance = 100;
     // Allow subjects to persist longer when not seen
     this.maxMissedFrames = 60;
     this.maxDetectionsPerRegion = 1;
@@ -265,7 +265,7 @@ class MotionTracker {
 
     const result = [];
     const used = new Array(sorted.length).fill(false);
-    const iouThresh = 0.3;
+    const iouThresh = 0.5;
 
     for (let i = 0; i < sorted.length; i++) {
       if (used[i]) continue;
@@ -275,7 +275,11 @@ class MotionTracker {
       for (let j = i + 1; j < sorted.length; j++) {
         if (used[j]) continue;
         const iou = this._iou(base, sorted[j]);
-        if (iou > iouThresh) {
+        const dist = this._boxDistance(base, sorted[j]);
+        const mergeDistance = Math.max(base.w, base.h) * 0.8;
+        
+        // Merge if overlapping OR nearby
+        if (iou > iouThresh || dist < mergeDistance) {
           // Merge by expanding base box
           const nx = Math.min(base.x, sorted[j].x);
           const ny = Math.min(base.y, sorted[j].y);
@@ -433,7 +437,11 @@ class MotionTracker {
         if (toDisable.has(b.id)) continue;
 
         const iou = this._iou(a, b);
-        if (iou > 0.6) {
+        const dist = this._boxDistance(a, b);
+        const proximityThresh = Math.max(a.w, a.h) * 0.7;
+        
+        // Mark as duplicate if strongly overlapping OR very close
+        if (iou > 0.4 || dist < proximityThresh) {
           // b is newer (started later), mark as duplicate of a
           toDisable.add(b.id);
         }
