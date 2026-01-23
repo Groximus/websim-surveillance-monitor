@@ -8,7 +8,7 @@
 </head>
 <body>
   <div id="app">
-    <button id="gallery-btn">Gallery</button>
+    <button id="gallery-toggle" type="button">Gallery</button>
 
     <div id="feed-container">
       <video id="video" autoplay playsinline muted></video>
@@ -28,12 +28,12 @@
     </div>
   </div>
 
-  <div id="gallery-modal" class="hidden">
+  <div id="gallery-modal" aria-hidden="true">
     <div class="gallery-backdrop"></div>
-    <div class="gallery-panel">
+    <div class="gallery-dialog" role="dialog" aria-modal="true" aria-label="Snapshot Gallery">
       <div class="gallery-header">
-        <span class="gallery-title">Snapshots</span>
-        <button id="gallery-close" class="gallery-close-btn">×</button>
+        <span>Snapshots</span>
+        <button id="gallery-close" type="button" aria-label="Close gallery">✕</button>
       </div>
       <div id="gallery-grid"></div>
     </div>

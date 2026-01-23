@@ -35,26 +35,6 @@ body {
 
 /* Camera feed top middle */
 
-#gallery-btn {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 5;
-  padding: 4px 10px;
-  font-size: 11px;
-  border-radius: 999px;
-  border: 1px solid #2d3748;
-  background: rgba(15, 23, 30, 0.95);
-  color: #e4e7eb;
-  cursor: pointer;
-}
-
-#gallery-btn:active {
-  transform: translateY(1px);
-}
-
-/* Feed */
-
 #feed-container {
   position: relative;
   margin: 0 auto;
@@ -65,6 +45,101 @@ body {
   overflow: hidden;
   background: #000;
   box-shadow: 0 0 0 1px #24272c, 0 16px 40px rgba(0, 0, 0, 0.7);
+}
+
+/* Gallery toggle button (top right) */
+
+#gallery-toggle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 20;
+  padding: 4px 10px;
+  font-size: 11px;
+  border-radius: 999px;
+  border: 1px solid #2d3748;
+  background: rgba(12, 15, 19, 0.95);
+  color: #e2e8f0;
+  cursor: pointer;
+}
+
+#gallery-toggle:hover {
+  background: rgba(26, 32, 44, 0.95);
+}
+
+/* Gallery modal */
+
+#gallery-modal {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+
+#gallery-modal.open {
+  display: flex;
+}
+
+.gallery-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.gallery-dialog {
+  position: relative;
+  width: 90%;
+  max-width: 640px;
+  max-height: 80%;
+  background: #050607;
+  border-radius: 10px;
+  border: 1px solid #2d3748;
+  padding: 10px;
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.8);
+  display: flex;
+  flex-direction: column;
+}
+
+.gallery-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: #a0aec0;
+  margin-bottom: 8px;
+}
+
+#gallery-close {
+  border: none;
+  background: transparent;
+  color: #a0aec0;
+  cursor: pointer;
+  padding: 2px 4px;
+  font-size: 14px;
+}
+
+#gallery-close:hover {
+  color: #e2e8f0;
+}
+
+#gallery-grid {
+  flex: 1;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+  gap: 6px;
+}
+
+#gallery-grid canvas.snapshot {
+  width: 100%;
+  height: auto;
+  border-radius: 4px;
+  border: 1px solid #2d3748;
+  background: #000;
 }
 
 #video,
@@ -200,111 +275,6 @@ body {
   border-radius: 999px;
 }
 
-/* Gallery modal */
-
-.hidden {
-  display: none;
-}
-
-#gallery-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.gallery-backdrop {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(4px);
-}
-
-.gallery-panel {
-  position: relative;
-  width: min(92vw, 720px);
-  max-height: 80vh;
-  background: #05070a;
-  border-radius: 10px;
-  border: 1px solid #2d3748;
-  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.85);
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  pointer-events: auto;
-}
-
-.gallery-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 4px;
-}
-
-.gallery-title {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: #a0aec0;
-}
-
-.gallery-close-btn {
-  border: none;
-  background: transparent;
-  color: #a0aec0;
-  font-size: 16px;
-  line-height: 1;
-  width: 24px;
-  height: 24px;
-  border-radius: 999px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.gallery-close-btn:active {
-  background: rgba(148, 163, 184, 0.18);
-}
-
-#gallery-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 6px;
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
-.gallery-item {
-  position: relative;
-  background: #0b1016;
-  border-radius: 6px;
-  overflow: hidden;
-  border: 1px solid #1f2933;
-}
-
-.gallery-item img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.gallery-meta {
-  position: absolute;
-  left: 4px;
-  bottom: 4px;
-  right: 4px;
-  font-size: 9px;
-  color: #e2e8f0;
-  text-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
-  display: flex;
-  justify-content: space-between;
-}
-
 /* Mobile layout */
 
 @media (max-width: 700px) {
@@ -326,13 +296,8 @@ body {
     font-size: 10px;
   }
 
-  .gallery-panel {
-    width: 94vw;
-    max-height: 78vh;
-    padding: 8px;
-  }
-
-  #gallery-grid {
-    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  #gallery-dialog {
+    width: 94%;
+    max-height: 82%;
   }
 }
