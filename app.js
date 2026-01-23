@@ -350,8 +350,9 @@ function openSnapshotViewer(snap) {
   if (!snapshotViewer || !snapshotViewerCanvas || !snap) return;
 
   const srcCanvas = snap.canvas;
-  const w = srcCanvas.width;
-  const h = srcCanvas.height;
+  const scaleFactor = 3;
+  const w = srcCanvas.width * scaleFactor;
+  const h = srcCanvas.height * scaleFactor;
 
   snapshotViewerCanvas.width = w;
   snapshotViewerCanvas.height = h;
