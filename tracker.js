@@ -412,9 +412,10 @@ class MotionTracker {
     }
 
     // Create new tracks for unassigned detections
-    // But first check similarity to ALL existing subjects
-    const activeSubjects = this.subjects.filter(s => s.active);
-    
+    // Be extremely conservative about making new subjects: always try to
+    // map detections back onto existing subjects (life-or-death bias).
+    const activeSubjects = this.subjects.filter((s) => s.active);
+
     for (let i = 0; i < boxes.length; i++) {
       if (assignments[i]) continue;
       const box = boxes[i];
@@ -422,23 +423,38 @@ class MotionTracker {
       // Find most similar existing subject (even if inactive or already matched)
       let mostSimilar = null;
       let bestSimilarity = 0;
+      let closestSubject = null;
+      let closestDist = Infinity;
 
       for (const s of this.subjects) {
-        const similarity = this._computeSimilarity(box, s);
+        // Compare to last known box for that subject
+        const subjBox = {
+          x: s.x,
+          y: s.y,
+          w: s.w,
+          h: s.h,
+        };
+
+        const similarity = this._computeSimilarity(box, subjBox);
         if (similarity > bestSimilarity) {
           bestSimilarity = similarity;
           mostSimilar = s;
         }
+
+        const dist = this._boxDistance(box, subjBox);
+        if (dist < closestDist) {
+          closestDist = dist;
+          closestSubject = s;
+        }
       }
 
-      // If there's only one active subject, be very aggressive about assigning to it
-      // (assume all detections are parts of that person)
+      // If there's only one active subject, be extremely aggressive about assigning to it
+      // (assume all detections are just different parts/states of that same person)
       const singlePersonMode = activeSubjects.length === 1;
-      const similarityThreshold = singlePersonMode ? 0.2 : 0.5;
+      const similarityThreshold = singlePersonMode ? 0.25 : 0.65;
 
-      // If very similar to an existing subject, merge into it instead of creating new
+      // 1) If very similar to an existing subject, merge into it instead of creating new
       if (mostSimilar && bestSimilarity > similarityThreshold) {
-        // Merge this detection into the existing subject
         const alpha = 0.7;
         mostSimilar.x = alpha * box.x + (1 - alpha) * mostSimilar.x;
         mostSimilar.y = alpha * box.y + (1 - alpha) * mostSimilar.y;
@@ -447,36 +463,56 @@ class MotionTracker {
         mostSimilar.lastSeen = now;
         mostSimilar.missedFrames = 0;
         mostSimilar.active = true;
-      } else {
-        // In single person mode, don't create new subjects - assign to the active one
-        if (singlePersonMode && activeSubjects.length > 0) {
-          const s = activeSubjects[0];
-          const alpha = 0.6;
-          s.x = alpha * box.x + (1 - alpha) * s.x;
-          s.y = alpha * box.y + (1 - alpha) * s.y;
-          s.w = alpha * box.w + (1 - alpha) * s.w;
-          s.h = alpha * box.h + (1 - alpha) * s.h;
-          s.lastSeen = now;
-          s.missedFrames = 0;
-        } else {
-          // Only create new subject if not similar to any existing one AND not in single person mode
-          const subject = {
-            id: this.nextId++,
-            x: box.x,
-            y: box.y,
-            w: box.w,
-            h: box.h,
-            vx: 0,
-            vy: 0,
-            active: true,
-            startedAt: now,
-            lastSeen: now,
-            missedFrames: 0,
-          };
-
-          this.subjects.push(subject);
-        }
+        continue;
       }
+
+      // 2) In single person mode, never create new subjects – force-assign to the only active one
+      if (singlePersonMode && activeSubjects.length > 0) {
+        const s = activeSubjects[0];
+        const alpha = 0.6;
+        s.x = alpha * box.x + (1 - alpha) * s.x;
+        s.y = alpha * box.y + (1 - alpha) * s.y;
+        s.w = alpha * box.w + (1 - alpha) * s.w;
+        s.h = alpha * box.h + (1 - alpha) * s.h;
+        s.lastSeen = now;
+        s.missedFrames = 0;
+        s.active = true;
+        continue;
+      }
+
+      // 3) If this detection is spatially close to any known subject, treat it as that subject,
+      // even if similarity is not very high (avoid inventing new people for small box changes).
+      const proximityLimit = this.matchDistance * 1.5;
+      if (closestSubject && closestDist < proximityLimit) {
+        const s = closestSubject;
+        const alpha = 0.65;
+        s.x = alpha * box.x + (1 - alpha) * s.x;
+        s.y = alpha * box.y + (1 - alpha) * s.y;
+        s.w = alpha * box.w + (1 - alpha) * s.w;
+        s.h = alpha * box.h + (1 - alpha) * s.h;
+        s.lastSeen = now;
+        s.missedFrames = 0;
+        s.active = true;
+        continue;
+      }
+
+      // 4) Only now, if it's not similar and not close to any existing subject,
+      // allow creating a truly new subject.
+      const subject = {
+        id: this.nextId++,
+        x: box.x,
+        y: box.y,
+        w: box.w,
+        h: box.h,
+        vx: 0,
+        vy: 0,
+        active: true,
+        startedAt: now,
+        lastSeen: now,
+        missedFrames: 0,
+      };
+
+      this.subjects.push(subject);
     }
 
     // Mark missed tracks
