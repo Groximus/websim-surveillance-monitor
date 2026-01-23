@@ -2,13 +2,11 @@ const video = document.getElementById("video");
 const overlay = document.getElementById("overlay");
 const activeList = document.getElementById("active-list");
 const logEl = document.getElementById("log");
-
-// Snapshot gallery elements
-const galleryButton = document.getElementById("gallery-button");
+const galleryToggle = document.getElementById("gallery-toggle");
 const galleryModal = document.getElementById("gallery-modal");
-const galleryBackdrop = document.getElementById("gallery-backdrop");
 const galleryClose = document.getElementById("gallery-close");
 const galleryGrid = document.getElementById("gallery-grid");
+const galleryEmpty = document.getElementById("gallery-empty");
 
 const ctx = overlay.getContext("2d");
 

@@ -26,19 +26,20 @@
     </div>
   </div>
 
-  <!-- Snapshot gallery trigger and modal (does not alter existing layout) -->
-  <button id="gallery-button" type="button" aria-label="Open snapshot gallery">
-    Gallery
-  </button>
+  <!-- Gallery toggle button (top-right) -->
+  <button id="gallery-toggle" type="button">Gallery</button>
 
+  <!-- Gallery modal overlay -->
   <div id="gallery-modal" aria-hidden="true">
-    <div id="gallery-backdrop"></div>
-    <div id="gallery-content" role="dialog" aria-modal="true" aria-label="Snapshot gallery">
-      <div id="gallery-header">
-        <span>Snapshots</span>
-        <button id="gallery-close" type="button" aria-label="Close gallery">×</button>
+    <div id="gallery-modal-inner">
+      <div id="gallery-modal-header">
+        <span id="gallery-title">Registered Subjects</span>
+        <button id="gallery-close" type="button">&times;</button>
       </div>
-      <div id="gallery-grid"></div>
+      <div id="gallery-content">
+        <div id="gallery-empty">No snapshots captured yet.</div>
+        <div id="gallery-grid"></div>
+      </div>
     </div>
   </div>
 
