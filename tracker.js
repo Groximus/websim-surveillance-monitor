@@ -20,6 +20,7 @@ class MotionTracker {
     /** @type {TrackedSubject[]} */
     this.subjects = [];
     this.nextId = 1;
+    this.noDetectionFrames = 0;
 
     // Parameters
     this.diffThreshold = 30; // pixel difference threshold 0-255
@@ -265,7 +266,6 @@ class MotionTracker {
 
     const result = [];
     const used = new Array(sorted.length).fill(false);
-    const iouThresh = 0.5;
 
     for (let i = 0; i < sorted.length; i++) {
       if (used[i]) continue;
@@ -277,10 +277,9 @@ class MotionTracker {
         const iou = this._iou(base, sorted[j]);
         const dist = this._boxDistance(base, sorted[j]);
         const mergeDistance = Math.max(base.w, base.h) * 1.5;
-        
+
         // Merge if overlapping OR nearby (more aggressive merge)
         if (iou > 0.2 || dist < mergeDistance) {
-          // Merge by expanding base box
           const nx = Math.min(base.x, sorted[j].x);
           const ny = Math.min(base.y, sorted[j].y);
           const nx2 = Math.max(base.x + base.w, sorted[j].x + sorted[j].w);
@@ -291,6 +290,37 @@ class MotionTracker {
       }
 
       result.push({ x: base.x, y: base.y, w: base.w, h: base.h });
+    }
+
+    // Extra consolidation pass: if one large box dominates, treat all motion as a single person
+    if (result.length > 1) {
+      const frameArea = this.procWidth * this.procHeight;
+      let largestIdx = 0;
+      let largestArea = result[0].w * result[0].h;
+      for (let i = 1; i < result.length; i++) {
+        const a = result[i].w * result[i].h;
+        if (a > largestArea) {
+          largestArea = a;
+          largestIdx = i;
+        }
+      }
+
+      const dominantRatio = largestArea / frameArea;
+
+      // If a single region takes a good chunk of the frame, aggressively merge everything into it
+      if (dominantRatio > 0.1) {
+        let merged = { ...result[largestIdx] };
+        for (let i = 0; i < result.length; i++) {
+          if (i === largestIdx) continue;
+          const b = result[i];
+          const nx = Math.min(merged.x, b.x);
+          const ny = Math.min(merged.y, b.y);
+          const nx2 = Math.max(merged.x + merged.w, b.x + b.w);
+          const ny2 = Math.max(merged.y + merged.h, b.y + b.h);
+          merged = { x: nx, y: ny, w: nx2 - nx, h: ny2 - ny };
+        }
+        return [merged];
+      }
     }
 
     return result;
