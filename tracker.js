@@ -205,12 +205,54 @@ class MotionTracker {
       if (area < minArea || area > maxArea) continue;
 
       const aspect = w / h;
-      if (aspect < 0.3 || aspect > 3.5) continue;
+      // First, discard clearly non-human shapes
+      if (aspect < 0.25 || aspect > 3.5) continue;
 
-      boxes.push({ x, y, w, h });
+      // Apply a stronger filter that keeps only "person-like" regions
+      const candidate = { x, y, w, h };
+      if (!this._isPersonLike(candidate)) continue;
+
+      boxes.push(candidate);
     }
 
     return boxes;
+  }
+
+  /**
+   * Heuristic to keep only regions that look like a person silhouette.
+   * This is NOT a real model – just geometric rules:
+   * - Tall-ish (height >> width)
+   * - Large enough on screen
+   * - Not spanning almost the whole frame
+   * - Centered within a plausible vertical band
+   */
+  _isPersonLike(box) {
+    const { x, y, w, h } = box;
+
+    const frameW = this.procWidth;
+    const frameH = this.procHeight;
+
+    const aspect = w / h; // width / height
+
+    // Person is usually taller than wide, but not an ultra-thin line
+    if (aspect < 0.25 || aspect > 0.9) return false;
+
+    // Size relative to frame
+    const hRatio = h / frameH;
+    const wRatio = w / frameW;
+
+    // Require a minimum vertical coverage so tiny flickers/objects are dropped
+    if (hRatio < 0.25 || hRatio > 0.95) return false;
+
+    // Too narrow or spanning almost full width is unlikely to be a single person
+    if (wRatio < 0.05 || wRatio > 0.6) return false;
+
+    // Vertical position: center of the box should be within a plausible band
+    const cy = y + h / 2;
+    const cyNorm = cy / frameH;
+    if (cyNorm < 0.10 || cyNorm > 0.98) return false;
+
+    return true;
   }
 
   _mergeOverlappingBoxes(boxes) {
