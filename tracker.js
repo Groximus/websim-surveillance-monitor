@@ -22,6 +22,11 @@ class MotionTracker {
     this.nextId = 1;
     this.noDetectionFrames = 0;
 
+    // Pending detections buffer (to avoid instant subject creation on tiny parts)
+    this.pendingDetections = [];
+    this.pendingFramesForNewSubject = 6; // frames to accumulate before creating a subject
+    this.minPendingAreaRatioForNewSubject = 0.04; // min area ratio of accumulated box
+
     // Parameters
     this.diffThreshold = 30; // pixel difference threshold 0-255
     this.motionBlockSize = 4;
@@ -226,10 +231,9 @@ class MotionTracker {
       const cx = candidate.x + candidate.w / 2;
       const cy = candidate.y + candidate.h / 2;
 
-      // Inflate factors: make the box significantly taller and wider so it
-      // tends to cover the entire person instead of just a moving limb.
-      const inflateH = 2.4;
-      const inflateW = 1.6;
+      // Inflate factors: taller and slightly wider
+      const inflateH = 1.9;
+      const inflateW = 1.35;
 
       let newH = candidate.h * inflateH;
       let newW = candidate.w * inflateW;
@@ -535,90 +539,13 @@ class MotionTracker {
       }
 
       // 4) Only now, if it's not similar and not close to any existing subject,
-      // do NOT immediately create a new subject. Instead, accumulate this as a
-      // pending candidate that must be seen consistently over several frames.
-      if (!this.pendingCandidates) this.pendingCandidates = [];
-
-      const bx = box.x + box.w / 2;
-      const by = box.y + box.h / 2;
-
-      let bestCandIdx = -1;
-      let bestCandDist = Infinity;
-
-      for (let cIdx = 0; cIdx < this.pendingCandidates.length; cIdx++) {
-        const c = this.pendingCandidates[cIdx];
-        const cx = c.x + c.w / 2;
-        const cy = c.y + c.h / 2;
-        const dx = bx - cx;
-        const dy = by - cy;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist < bestCandDist && dist < this.matchDistance * 1.5) {
-          bestCandDist = dist;
-          bestCandIdx = cIdx;
-        }
-      }
-
-      if (bestCandIdx >= 0) {
-        // Update existing candidate (smooth towards new box)
-        const c = this.pendingCandidates[bestCandIdx];
-        const alpha = 0.7;
-        c.x = alpha * box.x + (1 - alpha) * c.x;
-        c.y = alpha * box.y + (1 - alpha) * c.y;
-        c.w = alpha * box.w + (1 - alpha) * c.w;
-        c.h = alpha * box.h + (1 - alpha) * c.h;
-        c.frames++;
-        c.matched = true;
-        c.lastSeen = now;
-      } else {
-        // New candidate, seen for the first time
-        this.pendingCandidates.push({
-          x: box.x,
-          y: box.y,
-          w: box.w,
-          h: box.h,
-          frames: 1,
-          matched: true,
-          lastSeen: now,
-        });
-      }
+      // do NOT immediately create a new subject – instead accumulate this detection
+      // into a pending region so we can grow a full-body box over multiple frames.
+      this._accumulatePendingDetection(box, now);
     }
 
-    // Promote stable candidates to real subjects and clean up stale ones
-    if (!this.pendingCandidates) this.pendingCandidates = [];
-    const nextPending = [];
-    for (const c of this.pendingCandidates) {
-      // If a candidate has been matched enough times, treat it as a real subject
-      if (c.frames >= this.minCandidateFrames && c.matched) {
-        const subject = {
-          id: this.nextId++,
-          x: c.x,
-          y: c.y,
-          w: c.w,
-          h: c.h,
-          vx: 0,
-          vy: 0,
-          active: true,
-          startedAt: c.lastSeen,
-          lastSeen: c.lastSeen,
-          missedFrames: 0,
-        };
-        this.subjects.push(subject);
-        // Do not keep this candidate
-        continue;
-      }
-
-      // If not matched this frame, decay its confidence
-      if (!c.matched) {
-        c.frames = Math.max(0, c.frames - 1);
-      }
-
-      // Keep candidates that still have some support
-      if (c.frames > 0) {
-        c.matched = false;
-        nextPending.push(c);
-      }
-    }
-    this.pendingCandidates = nextPending;
+    // Promote any sufficiently strong pending detections to full subjects
+    this._promotePendingDetections(now);
 
     // Mark missed tracks
     // Track how many frames in a row have zero detections
@@ -663,6 +590,8 @@ class MotionTracker {
           s.active = false;
         }
       }
+      // Scene is empty; also clear any pending detections
+      this.pendingDetections = [];
     }
 
     // Suppress duplicate tracks that overlap the same person area
@@ -760,6 +689,121 @@ class MotionTracker {
 
     const union = a.w * a.h + b.w * b.h - inter;
     return union <= 0 ? 0 : inter / union;
+  }
+
+  _accumulatePendingDetection(box, now) {
+    // Merge this box into an existing pending region if it's close,
+    // otherwise start a new pending region.
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+
+    const mergeDistance = Math.max(box.w, box.h) * 1.5;
+    let best = null;
+    let bestDist = Infinity;
+
+    for (const p of this.pendingDetections) {
+      const pcx = p.x + p.w / 2;
+      const pcy = p.y + p.h / 2;
+      const dx = cx - pcx;
+      const dy = cy - pcy;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d < bestDist && d < mergeDistance) {
+        bestDist = d;
+        best = p;
+      }
+    }
+
+    if (best) {
+      // Expand pending region to cover both boxes
+      const nx = Math.min(best.x, box.x);
+      const ny = Math.min(best.y, box.y);
+      const nx2 = Math.max(best.x + best.w, box.x + box.w);
+      const ny2 = Math.max(best.y + best.h, box.y + box.h);
+      best.x = nx;
+      best.y = ny;
+      best.w = nx2 - nx;
+      best.h = ny2 - ny;
+      best.lastSeen = now;
+      best.frames += 1;
+    } else {
+      this.pendingDetections.push({
+        x: box.x,
+        y: box.y,
+        w: box.w,
+        h: box.h,
+        firstSeen: now,
+        lastSeen: now,
+        frames: 1,
+      });
+    }
+  }
+
+  _promotePendingDetections(now) {
+    if (!this.pendingDetections.length) return;
+
+    const frameArea = this.width * this.height;
+    const newPending = [];
+
+    for (const p of this.pendingDetections) {
+      const ageFrames = p.frames;
+      const area = p.w * p.h;
+      const areaRatio = area / frameArea;
+
+      // If not yet strong enough, keep it pending (unless it's stale)
+      const ageMs = now - p.lastSeen;
+      const stale = ageMs > 2000; // drop pending if no support for 2s
+
+      if (
+        ageFrames < this.pendingFramesForNewSubject ||
+        areaRatio < this.minPendingAreaRatioForNewSubject
+      ) {
+        if (!stale) newPending.push(p);
+        continue;
+      }
+
+      // We have a sufficiently stable and large region: create a subject
+      // but inflate the box to better cover the whole visible silhouette.
+      const cx = p.x + p.w / 2;
+      const cy = p.y + p.h / 2;
+
+      const inflateW = 1.3;
+      const inflateH = 1.6;
+
+      let newW = p.w * inflateW;
+      let newH = p.h * inflateH;
+
+      const maxW = this.width * 0.95;
+      const maxH = this.height * 0.98;
+
+      if (newW > maxW) newW = maxW;
+      if (newH > maxH) newH = maxH;
+
+      let newX = cx - newW / 2;
+      let newY = cy - newH / 2;
+
+      if (newX < 0) newX = 0;
+      if (newY < 0) newY = 0;
+      if (newX + newW > this.width) newX = this.width - newW;
+      if (newY + newH > this.height) newY = this.height - newH;
+
+      const subject = {
+        id: this.nextId++,
+        x: newX,
+        y: newY,
+        w: newW,
+        h: newH,
+        vx: 0,
+        vy: 0,
+        active: true,
+        startedAt: now,
+        lastSeen: now,
+        missedFrames: 0,
+      };
+
+      this.subjects.push(subject);
+    }
+
+    this.pendingDetections = newPending;
   }
 
   /**
