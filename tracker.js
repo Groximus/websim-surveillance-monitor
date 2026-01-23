@@ -69,7 +69,7 @@ class MotionTracker {
     this._updateTracks(scaledBoxes, now, eyeDetections);
 
     // Store eye detections in subjects for drawing
-    subjects.forEach((s, i) => {
+    this.subjects.forEach((s, i) => {
       if (eyeDetections[i] && eyeDetections[i].length >= 2) {
         s.eyes = eyeDetections[i];
       }
