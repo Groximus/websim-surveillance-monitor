@@ -204,14 +204,60 @@ function scheduleSubjectSnapshot(id) {
 }
 
 function takeSnapshot(id) {
-  if (!video || video.readyState < 2) return;
+  if (!video || video.readyState < 2 || !tracker) return;
 
-  const frameWidth = video.videoWidth || overlay.width;
-  const frameHeight = video.videoHeight || overlay.height;
-  if (!frameWidth || !frameHeight) return;
+  // Find the subject by ID (prefer an active one)
+  const subject =
+    tracker.subjects.find((s) => s.id === id && s.active) ||
+    tracker.subjects.find((s) => s.id === id);
+
+  if (!subject) return;
+
+  const frameWidth = video.videoWidth;
+  const frameHeight = video.videoHeight;
+  if (!frameWidth || !frameHeight || !overlay.width || !overlay.height) return;
+
+  const overlayW = overlay.width;
+  const overlayH = overlay.height;
+
+  // Replicate the object-fit: cover transform to map overlay coords -> video coords
+  const scale = Math.max(overlayW / frameWidth, overlayH / frameHeight);
+  const displayW = frameWidth * scale;
+  const displayH = frameHeight * scale;
+  const offsetX = (overlayW - displayW) / 2;
+  const offsetY = (overlayH - displayH) / 2;
+
+  // Subject box in overlay coordinates
+  const boxX = subject.x;
+  const boxY = subject.y;
+  const boxW = subject.w;
+  const boxH = subject.h;
+
+  // Map subject box to source coordinates on the video frame
+  let sx = (boxX - offsetX) / scale;
+  let sy = (boxY - offsetY) / scale;
+  let sw = boxW / scale;
+  let sh = boxH / scale;
+
+  // Clamp to video bounds
+  if (sx < 0) {
+    sw += sx;
+    sx = 0;
+  }
+  if (sy < 0) {
+    sh += sy;
+    sy = 0;
+  }
+  if (sx + sw > frameWidth) {
+    sw = frameWidth - sx;
+  }
+  if (sy + sh > frameHeight) {
+    sh = frameHeight - sy;
+  }
+  if (sw <= 0 || sh <= 0) return;
 
   const targetWidth = 160;
-  const aspect = frameWidth / frameHeight;
+  const aspect = boxW > 0 && boxH > 0 ? boxW / boxH : sw / sh;
   const targetHeight = Math.round(targetWidth / aspect);
 
   const canvas = document.createElement("canvas");
@@ -221,7 +267,17 @@ function takeSnapshot(id) {
   canvas.title = `ID ${id.toString().padStart(3, "0")}`;
 
   const cctx = canvas.getContext("2d");
-  cctx.drawImage(video, 0, 0, targetWidth, targetHeight);
+  cctx.drawImage(
+    video,
+    sx,
+    sy,
+    sw,
+    sh,
+    0,
+    0,
+    targetWidth,
+    targetHeight
+  );
 
   snapshots.push({
     id,
