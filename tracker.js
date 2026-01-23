@@ -933,7 +933,8 @@ class MotionTracker {
   }
 
   /**
-   * Detect eyes in a given bounding box using simple color-based heuristics
+   * Detect eyes in a given bounding box using face-aware heuristics
+   * Based on human facial proportions and eye characteristics
    */
   _detectEyesInBox(box, frame) {
     const { data, width, height } = frame;
@@ -945,57 +946,133 @@ class MotionTracker {
     const x2 = Math.min(this.procWidth, Math.ceil((box.x + box.w) * scaleX));
     const y2 = Math.min(this.procHeight, Math.ceil((box.y + box.h) * scaleY));
     
+    const faceWidth = x2 - x1;
+    const faceHeight = y2 - y1;
+    
+    // Face proportions: eyes are typically in the upper-middle 1/3 of the face
+    // and spaced about 1 eye-width apart
+    const eyeRegionY1 = y1 + Math.floor(faceHeight * 0.25);
+    const eyeRegionY2 = y1 + Math.floor(faceHeight * 0.55);
+    const eyeRegionX1 = x1 + Math.floor(faceWidth * 0.15);
+    const eyeRegionX2 = x2 - Math.floor(faceWidth * 0.15);
+    
     const eyeCandidates = [];
     
-    // Scan the upper half of the face region for dark spots that could be eyes
-    const faceHeight = y2 - y1;
-    const eyeRegionY1 = y1 + Math.floor(faceHeight * 0.2);
-    const eyeRegionY2 = y1 + Math.floor(faceHeight * 0.6);
-    
+    // Scan the eye region for dark circular areas (eyes)
     for (let y = eyeRegionY1; y < eyeRegionY2; y++) {
-      for (let x = x1; x < x2; x++) {
+      for (let x = eyeRegionX1; x < eyeRegionX2; x++) {
         const idx = (y * width + x) * 4;
         const r = data[idx];
         const g = data[idx + 1];
         const b = data[idx + 2];
         
-        // Check for dark areas (potential eyes)
+        // Eyes are dark but not pure black, and have a specific brightness range
         const brightness = (r * 0.299 + g * 0.587 + b * 0.114);
-        if (brightness < 60) {
-          eyeCandidates.push({ x: x / scaleX, y: y / scaleY });
+        
+        // Eye brightness typically 30-80 in grayscale
+        if (brightness >= 25 && brightness <= 85) {
+          // Check surrounding area for eye-like characteristics
+          const eyeScore = this._calculateEyeScore(x, y, data, width, height);
+          if (eyeScore > 0.6) {
+            eyeCandidates.push({ 
+              x: x / scaleX, 
+              y: y / scaleY,
+              score: eyeScore,
+              brightness: brightness
+            });
+          }
         }
       }
     }
     
-    // Cluster nearby points to find eye pairs
-    const clusters = [];
-    const clusterRadius = Math.max(box.w, box.h) * 0.08;
+    // Sort by score and find eye pairs based on facial geometry
+    eyeCandidates.sort((a, b) => b.score - a.score);
     
-    for (const point of eyeCandidates) {
-      let foundCluster = false;
-      for (const cluster of clusters) {
-        const dx = point.x - cluster.x;
-        const dy = point.y - cluster.y;
-        if (Math.sqrt(dx * dx + dy * dy) < clusterRadius) {
-          cluster.points.push(point);
-          cluster.x = cluster.points.reduce((sum, p) => sum + p.x, 0) / cluster.points.length;
-          cluster.y = cluster.points.reduce((sum, p) => sum + p.y, 0) / cluster.points.length;
-          foundCluster = true;
-          break;
+    // Look for pairs that match expected eye spacing
+    const eyePairs = [];
+    const expectedEyeDistance = faceWidth * 0.35; // Eyes are ~35% of face width apart
+    const eyeDistanceTolerance = 0.4; // ±40% tolerance
+    
+    for (let i = 0; i < eyeCandidates.length; i++) {
+      for (let j = i + 1; j < eyeCandidates.length; j++) {
+        const left = eyeCandidates[i].x < eyeCandidates[j].x ? eyeCandidates[i] : eyeCandidates[j];
+        const right = eyeCandidates[i].x < eyeCandidates[j].x ? eyeCandidates[j] : eyeCandidates[i];
+        
+        const dx = right.x - left.x;
+        const dy = Math.abs(right.y - left.y);
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        
+        // Check if distance matches expected eye spacing
+        const distanceRatio = distance / expectedEyeDistance;
+        if (distanceRatio >= (1 - eyeDistanceTolerance) && distanceRatio <= (1 + eyeDistanceTolerance)) {
+          // Eyes should be at similar height (not too far vertically)
+          if (dy < faceHeight * 0.15) {
+            eyePairs.push({
+              left: left,
+              right: right,
+              distance: distance,
+              score: (left.score + right.score) / 2
+            });
+          }
         }
-      }
-      if (!foundCluster) {
-        clusters.push({ x: point.x, y: point.y, points: [point] });
       }
     }
     
-    // Filter clusters with enough points and sort by size
-    const validClusters = clusters
-      .filter(c => c.points.length >= 3)
-      .sort((a, b) => b.points.length - a.points.length);
+    // Return the best eye pair if found
+    if (eyePairs.length > 0) {
+      eyePairs.sort((a, b) => b.score - a.score);
+      const bestPair = eyePairs[0];
+      return [bestPair.left, bestPair.right];
+    }
     
-    // Return the two largest clusters as eyes
-    return validClusters.slice(0, 2);
+    return [];
+  }
+
+  /**
+   * Calculate how eye-like a pixel region is based on facial characteristics
+   */
+  _calculateEyeScore(centerX, centerY, data, width, height) {
+    const eyeRadius = Math.min(width, height) * 0.02; // Approximate eye size
+    let darkPixels = 0;
+    let totalPixels = 0;
+    let whitePixels = 0;
+    
+    // Sample in a circular pattern around the center
+    for (let r = 0; r <= eyeRadius * 1.5; r += 0.5) {
+      for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 8) {
+        const x = Math.round(centerX + r * Math.cos(angle));
+        const y = Math.round(centerY + r * Math.sin(angle));
+        
+        if (x >= 0 && x < width && y >= 0 && y < height) {
+          const idx = (y * width + x) * 4;
+          const brightness = (data[idx] * 0.299 + data[idx + 1] * 0.587 + data[idx + 2] * 0.114);
+          
+          totalPixels++;
+          if (brightness < 50) darkPixels++;
+          if (brightness > 180) whitePixels++;
+        }
+      }
+    }
+    
+    // Eyes should have a dark center with lighter surroundings
+    const darkRatio = darkPixels / totalPixels;
+    const whiteRatio = whitePixels / totalPixels;
+    
+    // Score based on eye-like characteristics
+    let score = 0;
+    
+    // Center should be relatively dark
+    if (darkRatio > 0.3 && darkRatio < 0.7) score += 0.4;
+    
+    // Should have some white (sclera) around
+    if (whiteRatio > 0.1 && whiteRatio < 0.4) score += 0.3;
+    
+    // Center pixel should be among the darkest
+    const centerIdx = (centerY * width + centerX) * 4;
+    const centerBrightness = (data[centerIdx] * 0.299 + data[centerIdx + 1] * 0.587 + data[centerIdx + 2] * 0.114);
+    if (centerBrightness < 60) score += 0.3;
+    
+    return Math.min(1, score);
   }
 
   /**
