@@ -2,8 +2,18 @@ const video = document.getElementById("video");
 const overlay = document.getElementById("overlay");
 const activeList = document.getElementById("active-list");
 const logEl = document.getElementById("log");
+const galleryToggle = document.getElementById("gallery-toggle");
+const galleryOverlay = document.getElementById("gallery-overlay");
+const galleryClose = document.getElementById("gallery-close");
+const galleryGrid = document.getElementById("gallery-grid");
 
 const ctx = overlay.getContext("2d");
+
+// Snapshot storage for gallery
+const snapshots = [];
+const snapshotCanvas = document.createElement("canvas");
+const snapshotCtx = snapshotCanvas.getContext("2d");
+const snapshotTimeouts = new Map();
 
 let tracker = null;
 let lastSnapshotSave = 0;
@@ -135,17 +145,6 @@ function drawOverlay(subjects) {
 
     ctx.fillStyle = "#4fd1c5";
     ctx.fillText(label, labelX, labelY);
-
-    // Draw eye dots if available
-    if (s.eyes && s.eyes.length >= 2) {
-      ctx.fillStyle = "#ff6b6b";
-      ctx.beginPath();
-      s.eyes.forEach(eye => {
-        ctx.moveTo(eye.x, eye.y);
-        ctx.arc(eye.x, eye.y, 3, 0, Math.PI * 2);
-      });
-      ctx.fill();
-    }
   });
 
   ctx.restore();
@@ -182,6 +181,7 @@ function updateUI(subjects) {
   currentIds.forEach((id) => {
     if (!lastIds.has(id)) {
       appendLog(`Subject detected`, id);
+      scheduleSubjectSnapshot(id);
     }
   });
 
@@ -250,6 +250,90 @@ function saveSnapshotPeriodically() {
   }
 }
 
+// Schedule a one-time snapshot for a newly detected subject
+function scheduleSubjectSnapshot(id) {
+  if (snapshotTimeouts.has(id)) return;
+
+  const timeoutId = setTimeout(() => {
+    snapshotTimeouts.delete(id);
+    captureSnapshotForSubject(id);
+  }, 1000);
+
+  snapshotTimeouts.set(id, timeoutId);
+}
+
+// Capture the current video frame as an image for the gallery
+function captureSnapshotForSubject(id) {
+  if (!video.videoWidth || !video.videoHeight) return;
+
+  snapshotCanvas.width = video.videoWidth;
+  snapshotCanvas.height = video.videoHeight;
+  snapshotCtx.drawImage(video, 0, 0, snapshotCanvas.width, snapshotCanvas.height);
+
+  try {
+    const dataUrl = snapshotCanvas.toDataURL("image/png");
+    snapshots.push({
+      id,
+      timestamp: Date.now(),
+      dataUrl,
+    });
+    renderGallery();
+  } catch (e) {
+    console.warn("Snapshot capture failed:", e);
+  }
+}
+
+// Gallery UI
+
+function openGallery() {
+  renderGallery();
+  galleryOverlay.classList.add("open");
+}
+
+function closeGallery() {
+  galleryOverlay.classList.remove("open");
+}
+
+function renderGallery() {
+  if (!galleryGrid) return;
+  galleryGrid.innerHTML = "";
+
+  if (!snapshots.length) return;
+
+  snapshots.forEach((snap) => {
+    const item = document.createElement("div");
+    item.className = "gallery-item";
+
+    const img = document.createElement("img");
+    img.src = snap.dataUrl;
+    img.alt = `Subject ${snap.id}`;
+
+    const meta = document.createElement("div");
+    meta.className = "gallery-item-meta";
+
+    const idSpan = document.createElement("div");
+    idSpan.className = "gallery-item-id";
+    idSpan.textContent = `ID ${snap.id.toString().padStart(3, "0")}`;
+
+    const t = new Date(snap.timestamp);
+    const tStr = `${t.getHours().toString().padStart(2, "0")}:${t
+      .getMinutes()
+      .toString()
+      .padStart(2, "0")}:${t.getSeconds().toString().padStart(2, "0")}`;
+
+    const timeSpan = document.createElement("div");
+    timeSpan.className = "gallery-item-time";
+    timeSpan.textContent = tStr;
+
+    meta.appendChild(idSpan);
+    meta.appendChild(timeSpan);
+
+    item.appendChild(img);
+    item.appendChild(meta);
+    galleryGrid.appendChild(item);
+  });
+}
+
 // Adjust canvas when layout changes
 window.addEventListener("resize", () => {
   resizeCanvas();
@@ -257,6 +341,20 @@ window.addEventListener("resize", () => {
     tracker = new MotionTracker(overlay.width, overlay.height);
   }
 });
+
+if (galleryToggle) {
+  galleryToggle.addEventListener("click", openGallery);
+}
+if (galleryClose) {
+  galleryClose.addEventListener("click", closeGallery);
+}
+if (galleryOverlay) {
+  galleryOverlay.addEventListener("click", (e) => {
+    if (e.target === galleryOverlay) {
+      closeGallery();
+    }
+  });
+}
 
 if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
   setupCamera();
