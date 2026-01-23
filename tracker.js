@@ -5,8 +5,8 @@ class MotionTracker {
     this.width = width;
     this.height = height;
 
-    // Processing resolution (slightly higher for better box accuracy)
-    this.procWidth = 200;
+    // Processing resolution (lower for speed)
+    this.procWidth = 160;
     this.procHeight = Math.round((height / width) * this.procWidth);
 
     this.offscreen = document.createElement("canvas");
@@ -23,11 +23,11 @@ class MotionTracker {
 
     // Parameters
     this.diffThreshold = 30; // pixel difference threshold 0-255
-    this.motionBlockSize = 6;
+    this.motionBlockSize = 4;
     this.minRegionBlocks = 12; // require larger regions to reduce noise
     this.matchDistance = 100;
-    // Allow subjects to persist, but not too long once they leave
-    this.maxMissedFrames = 30;
+    // Allow subjects to persist longer when not seen
+    this.maxMissedFrames = 60;
     this.maxDetectionsPerRegion = 1;
 
     // Extra filters
@@ -69,8 +69,8 @@ class MotionTracker {
 
     const mask = new Uint8ClampedArray(width * height);
 
-    // Simple running average background update (faster adaptation)
-    const alpha = 0.08;
+    // Simple running average background update
+    const alpha = 0.02;
     for (let i = 0, j = 0; i < data.length; i += 4, j++) {
       const r = data[i];
       const g = data[i + 1];
@@ -337,7 +337,7 @@ class MotionTracker {
           h: s.predH ?? s.h,
         });
 
-        if (score < bestScore && score < this.matchDistance * 0.9) {
+        if (score < bestScore && score < this.matchDistance) {
           bestScore = score;
           bestTrack = s;
         }
@@ -365,8 +365,8 @@ class MotionTracker {
       track.vx = (cx - cxPrev) / dt;
       track.vy = (cy - cyPrev) / dt;
 
-      // Temporal smoothing for box size/position (more responsive, less lag)
-      const alpha = 0.8;
+      // Temporal smoothing for box size/position
+      const alpha = 0.6;
       track.x = alpha * box.x + (1 - alpha) * track.x;
       track.y = alpha * box.y + (1 - alpha) * track.y;
       track.w = alpha * box.w + (1 - alpha) * track.w;
@@ -445,13 +445,28 @@ class MotionTracker {
     }
 
     // Mark missed tracks
-    // Always age tracks when they are not seen so subjects are lost
-    // after leaving the frame.
+    // Track how many frames in a row have zero detections
+    if (boxes.length === 0) {
+      this.noDetectionFrames++;
+    } else {
+      this.noDetectionFrames = 0;
+    }
+
     for (const s of this.subjects) {
       if (!s.active) continue;
       if (s.lastSeen !== now) {
         s.missedFrames = (s.missedFrames || 0) + 1;
         if (s.missedFrames > this.maxMissedFrames) {
+          s.active = false;
+        }
+      }
+    }
+
+    // If we've gone a long time with no detections at all,
+    // consider all remaining tracks as lost.
+    if (this.noDetectionFrames > this.maxMissedFrames) {
+      for (const s of this.subjects) {
+        if (s.active) {
           s.active = false;
         }
       }
