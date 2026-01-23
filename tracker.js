@@ -276,10 +276,10 @@ class MotionTracker {
         if (used[j]) continue;
         const iou = this._iou(base, sorted[j]);
         const dist = this._boxDistance(base, sorted[j]);
-        const mergeDistance = Math.max(base.w, base.h) * 0.8;
+        const mergeDistance = Math.max(base.w, base.h) * 1.5;
         
-        // Merge if overlapping OR nearby
-        if (iou > iouThresh || dist < mergeDistance) {
+        // Merge if overlapping OR nearby (more aggressive merge)
+        if (iou > 0.2 || dist < mergeDistance) {
           // Merge by expanding base box
           const nx = Math.min(base.x, sorted[j].x);
           const ny = Math.min(base.y, sorted[j].y);
@@ -378,6 +378,8 @@ class MotionTracker {
 
     // Create new tracks for unassigned detections
     // But first check similarity to ALL existing subjects
+    const activeSubjects = this.subjects.filter(s => s.active);
+    
     for (let i = 0; i < boxes.length; i++) {
       if (assignments[i]) continue;
       const box = boxes[i];
@@ -394,8 +396,13 @@ class MotionTracker {
         }
       }
 
+      // If there's only one active subject, be very aggressive about assigning to it
+      // (assume all detections are parts of that person)
+      const singlePersonMode = activeSubjects.length === 1;
+      const similarityThreshold = singlePersonMode ? 0.2 : 0.5;
+
       // If very similar to an existing subject, merge into it instead of creating new
-      if (mostSimilar && bestSimilarity > 0.6) {
+      if (mostSimilar && bestSimilarity > similarityThreshold) {
         // Merge this detection into the existing subject
         const alpha = 0.7;
         mostSimilar.x = alpha * box.x + (1 - alpha) * mostSimilar.x;
@@ -406,22 +413,34 @@ class MotionTracker {
         mostSimilar.missedFrames = 0;
         mostSimilar.active = true;
       } else {
-        // Only create new subject if not similar to any existing one
-        const subject = {
-          id: this.nextId++,
-          x: box.x,
-          y: box.y,
-          w: box.w,
-          h: box.h,
-          vx: 0,
-          vy: 0,
-          active: true,
-          startedAt: now,
-          lastSeen: now,
-          missedFrames: 0,
-        };
+        // In single person mode, don't create new subjects - assign to the active one
+        if (singlePersonMode && activeSubjects.length > 0) {
+          const s = activeSubjects[0];
+          const alpha = 0.6;
+          s.x = alpha * box.x + (1 - alpha) * s.x;
+          s.y = alpha * box.y + (1 - alpha) * s.y;
+          s.w = alpha * box.w + (1 - alpha) * s.w;
+          s.h = alpha * box.h + (1 - alpha) * s.h;
+          s.lastSeen = now;
+          s.missedFrames = 0;
+        } else {
+          // Only create new subject if not similar to any existing one AND not in single person mode
+          const subject = {
+            id: this.nextId++,
+            x: box.x,
+            y: box.y,
+            w: box.w,
+            h: box.h,
+            vx: 0,
+            vy: 0,
+            active: true,
+            startedAt: now,
+            lastSeen: now,
+            missedFrames: 0,
+          };
 
-        this.subjects.push(subject);
+          this.subjects.push(subject);
+        }
       }
     }
 
@@ -465,10 +484,10 @@ class MotionTracker {
 
         const iou = this._iou(a, b);
         const dist = this._boxDistance(a, b);
-        const proximityThresh = Math.max(a.w, a.h) * 0.7;
+        const proximityThresh = Math.max(a.w, a.h) * 1.5;
         
-        // Mark as duplicate if strongly overlapping OR very close
-        if (iou > 0.4 || dist < proximityThresh) {
+        // Mark as duplicate if strongly overlapping OR very close (more aggressive)
+        if (iou > 0.2 || dist < proximityThresh) {
           // b is newer (started later), mark as duplicate of a
           toDisable.add(b.id);
         }
