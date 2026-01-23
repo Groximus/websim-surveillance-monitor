@@ -1,5 +1,3 @@
-import { MotionTracker } from "./tracker.js";
-
 const video = document.getElementById("video");
 const overlay = document.getElementById("overlay");
 const activeList = document.getElementById("active-list");

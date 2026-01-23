@@ -1,6 +1,6 @@
-// Simple motion-based subject tracker (no external models)
+ // Simple motion-based subject tracker (no external models)
 
-export class MotionTracker {
+class MotionTracker {
   constructor(width, height) {
     this.width = width;
     this.height = height;
@@ -291,6 +291,8 @@ export class MotionTracker {
     }));
   }
 }
+
+window.MotionTracker = MotionTracker;
 
 /**
  * @typedef {Object} TrackedSubject
