@@ -29,8 +29,9 @@ class MotionTracker {
 
     // Parameters
     this.diffThreshold = 30; // pixel difference threshold 0-255
-    this.motionBlockSize = 4;
-    this.minRegionBlocks = 12; // require larger regions to reduce noise
+    // Coarser motion grid for faster region detection
+    this.motionBlockSize = 6;
+    this.minRegionBlocks = 8; // adjust for larger blocks so real subjects are still detected
     this.matchDistance = 100;
 
     // Missed-frame handling:
