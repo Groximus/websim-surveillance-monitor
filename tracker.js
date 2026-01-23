@@ -433,29 +433,34 @@ class MotionTracker {
 
       if (!track) continue;
 
-      const cxPrev = track.x + track.w / 2;
-      const cyPrev = track.y + track.h / 2;
+      const prevCenterX = track.centerX ?? (track.x + track.w / 2);
+      const prevCenterY = track.centerY ?? (track.y + track.h / 2);
       const cx = box.x + box.w / 2;
       const cy = box.y + box.h / 2;
 
-      const dt = (now - track.lastSeen) / 1000 || 1 / 30;
-      track.vx = (cx - cxPrev) / dt;
-      track.vy = (cy - cyPrev) / dt;
+      // Update smoothed subject center (where the person really is)
+      const centerAlpha = 0.7;
+      track.centerX = centerAlpha * cx + (1 - centerAlpha) * prevCenterX;
+      track.centerY = centerAlpha * cy + (1 - centerAlpha) * prevCenterY;
 
-      // Temporal smoothing for box size/position
+      const dt = (now - track.lastSeen) / 1000 || 1 / 30;
+      track.vx = (track.centerX - prevCenterX) / dt;
+      track.vy = (track.centerY - prevCenterY) / dt;
+
+      // Temporal smoothing for box size
       const alpha = 0.6;
-      track.x = alpha * box.x + (1 - alpha) * track.x;
-      track.y = alpha * box.y + (1 - alpha) * track.y;
       track.w = alpha * box.w + (1 - alpha) * track.w;
       track.h = alpha * box.h + (1 - alpha) * track.h;
+
+      // Position will be derived from the smoothed center later
 
       // Per-frame expansion around the current center so the box covers
       // as much of the visible subject as possible, not just the moving patch.
       {
         const frameW = this.width;
         const frameH = this.height;
-        const centerX = track.x + track.w / 2;
-        const centerY = track.y + track.h / 2;
+        const centerX = track.centerX ?? (track.x + track.w / 2);
+        const centerY = track.centerY ?? (track.y + track.h / 2);
 
         const expandW = 1.2;
         const expandH = 1.4;
@@ -486,6 +491,18 @@ class MotionTracker {
       // Prevent the box from collapsing to a tiny moving patch:
       // keep it consistent with the largest "human-like" box we've seen.
       this._enforceHumanMemoryBox(track);
+
+      // Finally, re-center the box on the smoothed subject center
+      if (track.centerX != null && track.centerY != null) {
+        track.x = track.centerX - track.w / 2;
+        track.y = track.centerY - track.h / 2;
+
+        // Clamp to frame bounds
+        if (track.x < 0) track.x = 0;
+        if (track.y < 0) track.y = 0;
+        if (track.x + track.w > this.width) track.x = this.width - track.w;
+        if (track.y + track.h > this.height) track.y = this.height - track.h;
+      }
 
       track.lastSeen = now;
       track.missedFrames = 0;
@@ -848,6 +865,9 @@ class MotionTracker {
         // Remember the largest "human" box we have seen for this subject
         maxW: newW,
         maxH: newH,
+        // Track the perceived center of the person for stable centering
+        centerX: newX + newW / 2,
+        centerY: newY + newH / 2,
       };
 
       this.subjects.push(subject);
