@@ -231,9 +231,9 @@ class MotionTracker {
       const cx = candidate.x + candidate.w / 2;
       const cy = candidate.y + candidate.h / 2;
 
-      // Inflate factors: much taller and wider to approximate the whole visible person
-      const inflateH = 2.4;
-      const inflateW = 1.6;
+      // Inflate factors: make the box even taller and wider to approximate the whole visible person
+      const inflateH = 2.7;
+      const inflateW = 1.9;
 
       let newH = candidate.h * inflateH;
       let newW = candidate.w * inflateW;
@@ -457,8 +457,8 @@ class MotionTracker {
         const centerX = track.x + track.w / 2;
         const centerY = track.y + track.h / 2;
 
-        const expandW = 1.2;
-        const expandH = 1.4;
+        const expandW = 1.3;
+        const expandH = 1.6;
 
         let newW = track.w * expandW;
         let newH = track.h * expandH;
@@ -800,8 +800,8 @@ class MotionTracker {
       const cx = p.x + p.w / 2;
       const cy = p.y + p.h / 2;
 
-      const inflateW = 1.3;
-      const inflateH = 1.6;
+      const inflateW = 1.5;
+      const inflateH = 1.9;
 
       let newW = p.w * inflateW;
       let newH = p.h * inflateH;
