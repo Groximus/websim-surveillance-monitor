@@ -3,6 +3,13 @@ const overlay = document.getElementById("overlay");
 const activeList = document.getElementById("active-list");
 const logEl = document.getElementById("log");
 
+// Snapshot gallery elements
+const galleryButton = document.getElementById("gallery-button");
+const galleryModal = document.getElementById("gallery-modal");
+const galleryBackdrop = document.getElementById("gallery-backdrop");
+const galleryClose = document.getElementById("gallery-close");
+const galleryGrid = document.getElementById("gallery-grid");
+
 const ctx = overlay.getContext("2d");
 
 let tracker = null;
@@ -87,14 +94,10 @@ function drawOverlay(subjects) {
 
   subjects.forEach((s) => {
     const margin = 4;
+    const x = s.x - margin;
+    const y = s.y - margin;
     const wBox = s.w + margin * 2;
     const hBox = s.h + margin * 2;
-
-    // Center the rectangle on the subject
-    const cx = s.x + s.w / 2;
-    const cy = s.y + s.h / 2;
-    const x = cx - wBox / 2;
-    const y = cy - hBox / 2;
 
     // Outer box
     ctx.strokeStyle = "rgba(79,209,197,0.95)";

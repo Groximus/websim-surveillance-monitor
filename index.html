@@ -26,6 +26,22 @@
     </div>
   </div>
 
+  <!-- Snapshot gallery trigger and modal (does not alter existing layout) -->
+  <button id="gallery-button" type="button" aria-label="Open snapshot gallery">
+    Gallery
+  </button>
+
+  <div id="gallery-modal" aria-hidden="true">
+    <div id="gallery-backdrop"></div>
+    <div id="gallery-content" role="dialog" aria-modal="true" aria-label="Snapshot gallery">
+      <div id="gallery-header">
+        <span>Snapshots</span>
+        <button id="gallery-close" type="button" aria-label="Close gallery">×</button>
+      </div>
+      <div id="gallery-grid"></div>
+    </div>
+  </div>
+
   <script src="tracker.js"></script>
   <script src="app.js"></script>
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
