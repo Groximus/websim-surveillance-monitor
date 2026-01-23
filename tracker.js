@@ -377,25 +377,52 @@ class MotionTracker {
     }
 
     // Create new tracks for unassigned detections
+    // But first check similarity to ALL existing subjects
     for (let i = 0; i < boxes.length; i++) {
       if (assignments[i]) continue;
       const box = boxes[i];
 
-      const subject = {
-        id: this.nextId++,
-        x: box.x,
-        y: box.y,
-        w: box.w,
-        h: box.h,
-        vx: 0,
-        vy: 0,
-        active: true,
-        startedAt: now,
-        lastSeen: now,
-        missedFrames: 0,
-      };
+      // Find most similar existing subject (even if inactive or already matched)
+      let mostSimilar = null;
+      let bestSimilarity = 0;
 
-      this.subjects.push(subject);
+      for (const s of this.subjects) {
+        const similarity = this._computeSimilarity(box, s);
+        if (similarity > bestSimilarity) {
+          bestSimilarity = similarity;
+          mostSimilar = s;
+        }
+      }
+
+      // If very similar to an existing subject, merge into it instead of creating new
+      if (mostSimilar && bestSimilarity > 0.6) {
+        // Merge this detection into the existing subject
+        const alpha = 0.7;
+        mostSimilar.x = alpha * box.x + (1 - alpha) * mostSimilar.x;
+        mostSimilar.y = alpha * box.y + (1 - alpha) * mostSimilar.y;
+        mostSimilar.w = alpha * box.w + (1 - alpha) * mostSimilar.w;
+        mostSimilar.h = alpha * box.h + (1 - alpha) * mostSimilar.h;
+        mostSimilar.lastSeen = now;
+        mostSimilar.missedFrames = 0;
+        mostSimilar.active = true;
+      } else {
+        // Only create new subject if not similar to any existing one
+        const subject = {
+          id: this.nextId++,
+          x: box.x,
+          y: box.y,
+          w: box.w,
+          h: box.h,
+          vx: 0,
+          vy: 0,
+          active: true,
+          startedAt: now,
+          lastSeen: now,
+          missedFrames: 0,
+        };
+
+        this.subjects.push(subject);
+      }
     }
 
     // Mark missed tracks
@@ -463,6 +490,28 @@ class MotionTracker {
     const dx = acx - bcx;
     const dy = acy - bcy;
     return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  _computeSimilarity(box, subject) {
+    // Combine spatial proximity and shape similarity
+    const dist = this._boxDistance(box, subject);
+    const maxDist = Math.max(this.width, this.height) * 0.5;
+    const distScore = Math.max(0, 1 - dist / maxDist);
+
+    // Size similarity (aspect ratio and area)
+    const aspectA = box.w / box.h;
+    const aspectB = subject.w / subject.h;
+    const aspectSim = 1 - Math.min(1, Math.abs(aspectA - aspectB));
+
+    const areaA = box.w * box.h;
+    const areaB = subject.w * subject.h;
+    const areaSim = Math.min(areaA, areaB) / Math.max(areaA, areaB);
+
+    // IoU also helps
+    const iou = this._iou(box, subject);
+
+    // Weighted combination
+    return distScore * 0.4 + aspectSim * 0.2 + areaSim * 0.2 + iou * 0.2;
   }
 
   _iou(a, b) {
