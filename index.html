@@ -8,6 +8,8 @@
 </head>
 <body>
   <div id="app">
+    <button id="gallery-btn">Gallery</button>
+
     <div id="feed-container">
       <video id="video" autoplay playsinline muted></video>
       <canvas id="overlay"></canvas>
@@ -26,21 +28,12 @@
     </div>
   </div>
 
-  <!-- Gallery toggle button (top-right) -->
-  <button id="gallery-toggle" type="button">Gallery</button>
-
-  <!-- Gallery modal overlay -->
-  <div id="gallery-modal" aria-hidden="true">
-    <div id="gallery-modal-inner">
-      <div id="gallery-modal-header">
-        <span id="gallery-title">Registered Subjects</span>
-        <button id="gallery-close" type="button">&times;</button>
-      </div>
-      <div id="gallery-content">
-        <div id="gallery-empty">No snapshots captured yet.</div>
-        <div id="gallery-grid"></div>
-      </div>
+  <div id="gallery-panel">
+    <div id="gallery-header">
+      <span>Gallery</span>
+      <button id="gallery-close" aria-label="Close gallery">✕</button>
     </div>
+    <div id="gallery-list"></div>
   </div>
 
   <script src="tracker.js"></script>
