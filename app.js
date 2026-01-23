@@ -237,7 +237,16 @@ function renderGallery() {
   galleryGrid.innerHTML = "";
 
   snapshots.forEach((snap) => {
-    galleryGrid.appendChild(snap.canvas);
+    const item = document.createElement("div");
+    item.className = "gallery-item";
+
+    const label = document.createElement("div");
+    label.className = "snapshot-id";
+    label.textContent = `ID ${snap.id.toString().padStart(3, "0")}`;
+
+    item.appendChild(snap.canvas);
+    item.appendChild(label);
+    galleryGrid.appendChild(item);
   });
 }
 
