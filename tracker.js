@@ -5,8 +5,8 @@ class MotionTracker {
     this.width = width;
     this.height = height;
 
-    // Processing resolution (lower for speed)
-    this.procWidth = 160;
+    // Processing resolution (lower for speed - smaller = faster)
+    this.procWidth = 120;
     this.procHeight = Math.round((height / width) * this.procWidth);
 
     this.offscreen = document.createElement("canvas");
@@ -29,9 +29,9 @@ class MotionTracker {
 
     // Parameters
     this.diffThreshold = 30; // pixel difference threshold 0-255
-    // Coarser motion grid for faster region detection
-    this.motionBlockSize = 6;
-    this.minRegionBlocks = 8; // adjust for larger blocks so real subjects are still detected
+    // Coarser motion grid for faster region detection (bigger blocks = fewer to process)
+    this.motionBlockSize = 8;
+    this.minRegionBlocks = 5; // adjusted for larger blocks so real subjects are still detected
     this.matchDistance = 100;
 
     // Missed-frame handling:

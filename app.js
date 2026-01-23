@@ -75,24 +75,7 @@ function drawOverlay(subjects) {
 
   ctx.clearRect(0, 0, w, h);
 
-  // Grid lines (faint)
-  ctx.save();
-  ctx.strokeStyle = "rgba(255,255,255,0.05)";
-  ctx.lineWidth = 0.5;
-  const step = 40;
-  for (let x = 0; x < w; x += step) {
-    ctx.beginPath();
-    ctx.moveTo(x + 0.5, 0);
-    ctx.lineTo(x + 0.5, h);
-    ctx.stroke();
-  }
-  for (let y = 0; y < h; y += step) {
-    ctx.beginPath();
-    ctx.moveTo(0, y + 0.5);
-    ctx.lineTo(w, y + 0.5);
-    ctx.stroke();
-  }
-  ctx.restore();
+  // (Grid removed for performance)
 
   // Draw bounding boxes
   ctx.save();
