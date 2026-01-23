@@ -2,21 +2,21 @@ const video = document.getElementById("video");
 const overlay = document.getElementById("overlay");
 const activeList = document.getElementById("active-list");
 const logEl = document.getElementById("log");
-const galleryToggle = document.getElementById("gallery-toggle");
-const galleryOverlay = document.getElementById("gallery-overlay");
-const galleryClose = document.getElementById("gallery-close");
+
+const galleryBtn = document.getElementById("gallery-btn");
+const galleryModal = document.getElementById("gallery-modal");
 const galleryGrid = document.getElementById("gallery-grid");
+const galleryClose = document.getElementById("gallery-close");
 
 const ctx = overlay.getContext("2d");
 
-// Snapshot storage for gallery
-const snapshots = [];
-const snapshotCanvas = document.createElement("canvas");
-const snapshotCtx = snapshotCanvas.getContext("2d");
-const snapshotTimeouts = new Map();
-
 let tracker = null;
 let lastSnapshotSave = 0;
+
+// In-memory snapshot store for the gallery
+const snapshots = [];
+// Track which subjects already have their "first-detected" snapshot scheduled
+const snapshotScheduledForId = new Set();
 
 function setupCamera() {
   const constraints = {
@@ -45,6 +45,93 @@ function resizeCanvas() {
   const rect = video.getBoundingClientRect();
   overlay.width = rect.width;
   overlay.height = rect.height;
+}
+
+function openGallery() {
+  if (!galleryModal) return;
+  galleryModal.classList.remove("hidden");
+}
+
+function closeGallery() {
+  if (!galleryModal) return;
+  galleryModal.classList.add("hidden");
+}
+
+function updateGalleryUI() {
+  if (!galleryGrid) return;
+  galleryGrid.innerHTML = "";
+
+  const items = snapshots.slice().sort((a, b) => a.timestamp - b.timestamp);
+
+  items.forEach((snap) => {
+    const item = document.createElement("div");
+    item.className = "gallery-item";
+
+    const img = document.createElement("img");
+    img.src = snap.dataUrl;
+    img.alt = `Subject ${snap.id}`;
+
+    const meta = document.createElement("div");
+    meta.className = "gallery-meta";
+
+    const idSpan = document.createElement("span");
+    idSpan.textContent = `ID ${snap.id.toString().padStart(3, "0")}`;
+
+    const d = new Date(snap.timestamp);
+    const tStr = `${d.getHours().toString().padStart(2, "0")}:${d
+      .getMinutes()
+      .toString()
+      .padStart(2, "0")}:${d.getSeconds().toString().padStart(2, "0")}`;
+
+    const timeSpan = document.createElement("span");
+    timeSpan.textContent = tStr;
+
+    meta.appendChild(idSpan);
+    meta.appendChild(timeSpan);
+
+    item.appendChild(img);
+    item.appendChild(meta);
+
+    galleryGrid.appendChild(item);
+  });
+}
+
+function scheduleSubjectSnapshot(id) {
+  if (snapshotScheduledForId.has(id)) return;
+  snapshotScheduledForId.add(id);
+
+  setTimeout(() => {
+    // Capture the current feed + overlay into an offscreen canvas
+    if (!video.videoWidth || !video.videoHeight) return;
+
+    const w = overlay.width;
+    const h = overlay.height;
+    if (!w || !h) return;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const cctx = canvas.getContext("2d");
+
+    // Draw the video frame scaled to overlay size
+    cctx.drawImage(video, 0, 0, w, h);
+    // Draw the overlay (bounding boxes) on top
+    cctx.drawImage(overlay, 0, 0);
+
+    const dataUrl = canvas.toDataURL("image/png");
+    snapshots.push({
+      id,
+      timestamp: Date.now(),
+      dataUrl,
+    });
+
+    // Keep gallery manageable
+    if (snapshots.length > 100) {
+      snapshots.splice(0, snapshots.length - 100);
+    }
+
+    updateGalleryUI();
+  }, 1000);
 }
 
 function startLoop() {
@@ -181,6 +268,7 @@ function updateUI(subjects) {
   currentIds.forEach((id) => {
     if (!lastIds.has(id)) {
       appendLog(`Subject detected`, id);
+      // Schedule a snapshot 1 second after a new subject is detected
       scheduleSubjectSnapshot(id);
     }
   });
@@ -250,87 +338,23 @@ function saveSnapshotPeriodically() {
   }
 }
 
-// Schedule a one-time snapshot for a newly detected subject
-function scheduleSubjectSnapshot(id) {
-  if (snapshotTimeouts.has(id)) return;
-
-  const timeoutId = setTimeout(() => {
-    snapshotTimeouts.delete(id);
-    captureSnapshotForSubject(id);
-  }, 1000);
-
-  snapshotTimeouts.set(id, timeoutId);
+if (galleryBtn) {
+  galleryBtn.addEventListener("click", () => {
+    openGallery();
+  });
 }
 
-// Capture the current video frame as an image for the gallery
-function captureSnapshotForSubject(id) {
-  if (!video.videoWidth || !video.videoHeight) return;
-
-  snapshotCanvas.width = video.videoWidth;
-  snapshotCanvas.height = video.videoHeight;
-  snapshotCtx.drawImage(video, 0, 0, snapshotCanvas.width, snapshotCanvas.height);
-
-  try {
-    const dataUrl = snapshotCanvas.toDataURL("image/png");
-    snapshots.push({
-      id,
-      timestamp: Date.now(),
-      dataUrl,
-    });
-    renderGallery();
-  } catch (e) {
-    console.warn("Snapshot capture failed:", e);
-  }
+if (galleryClose) {
+  galleryClose.addEventListener("click", () => {
+    closeGallery();
+  });
 }
 
-// Gallery UI
-
-function openGallery() {
-  renderGallery();
-  galleryOverlay.classList.add("open");
-}
-
-function closeGallery() {
-  galleryOverlay.classList.remove("open");
-}
-
-function renderGallery() {
-  if (!galleryGrid) return;
-  galleryGrid.innerHTML = "";
-
-  if (!snapshots.length) return;
-
-  snapshots.forEach((snap) => {
-    const item = document.createElement("div");
-    item.className = "gallery-item";
-
-    const img = document.createElement("img");
-    img.src = snap.dataUrl;
-    img.alt = `Subject ${snap.id}`;
-
-    const meta = document.createElement("div");
-    meta.className = "gallery-item-meta";
-
-    const idSpan = document.createElement("div");
-    idSpan.className = "gallery-item-id";
-    idSpan.textContent = `ID ${snap.id.toString().padStart(3, "0")}`;
-
-    const t = new Date(snap.timestamp);
-    const tStr = `${t.getHours().toString().padStart(2, "0")}:${t
-      .getMinutes()
-      .toString()
-      .padStart(2, "0")}:${t.getSeconds().toString().padStart(2, "0")}`;
-
-    const timeSpan = document.createElement("div");
-    timeSpan.className = "gallery-item-time";
-    timeSpan.textContent = tStr;
-
-    meta.appendChild(idSpan);
-    meta.appendChild(timeSpan);
-
-    item.appendChild(img);
-    item.appendChild(meta);
-    galleryGrid.appendChild(item);
+if (galleryModal) {
+  galleryModal.addEventListener("click", (e) => {
+    if (e.target === galleryModal || e.target.classList.contains("gallery-backdrop")) {
+      closeGallery();
+    }
   });
 }
 
@@ -341,20 +365,6 @@ window.addEventListener("resize", () => {
     tracker = new MotionTracker(overlay.width, overlay.height);
   }
 });
-
-if (galleryToggle) {
-  galleryToggle.addEventListener("click", openGallery);
-}
-if (galleryClose) {
-  galleryClose.addEventListener("click", closeGallery);
-}
-if (galleryOverlay) {
-  galleryOverlay.addEventListener("click", (e) => {
-    if (e.target === galleryOverlay) {
-      closeGallery();
-    }
-  });
-}
 
 if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
   setupCamera();

@@ -8,8 +8,9 @@
 </head>
 <body>
   <div id="app">
+    <button id="gallery-btn">Gallery</button>
+
     <div id="feed-container">
-      <button id="gallery-toggle">Gallery</button>
       <video id="video" autoplay playsinline muted></video>
       <canvas id="overlay"></canvas>
     </div>
@@ -27,13 +28,14 @@
     </div>
   </div>
 
-  <div id="gallery-overlay" class="gallery-overlay">
+  <div id="gallery-modal" class="hidden">
+    <div class="gallery-backdrop"></div>
     <div class="gallery-panel">
       <div class="gallery-header">
-        <span>Gallery</span>
-        <button id="gallery-close" class="gallery-close-btn">&times;</button>
+        <span class="gallery-title">Snapshots</span>
+        <button id="gallery-close" class="gallery-close-btn">×</button>
       </div>
-      <div id="gallery-grid" class="gallery-grid"></div>
+      <div id="gallery-grid"></div>
     </div>
   </div>
 
