@@ -410,6 +410,41 @@ class MotionTracker {
         }
       }
     }
+
+    // Suppress duplicate tracks that overlap the same person area
+    this._suppressDuplicateTracks();
+  }
+
+  _suppressDuplicateTracks() {
+    const active = this.subjects.filter((s) => s.active);
+    if (active.length <= 1) return;
+
+    // Keep the oldest track when multiple boxes overlap strongly
+    active.sort((a, b) => a.startedAt - b.startedAt);
+
+    const toDisable = new Set();
+
+    for (let i = 0; i < active.length; i++) {
+      const a = active[i];
+      if (toDisable.has(a.id)) continue;
+
+      for (let j = i + 1; j < active.length; j++) {
+        const b = active[j];
+        if (toDisable.has(b.id)) continue;
+
+        const iou = this._iou(a, b);
+        if (iou > 0.6) {
+          // b is newer (started later), mark as duplicate of a
+          toDisable.add(b.id);
+        }
+      }
+    }
+
+    for (const s of this.subjects) {
+      if (toDisable.has(s.id)) {
+        s.active = false;
+      }
+    }
   }
 
   _boxDistance(a, b) {
