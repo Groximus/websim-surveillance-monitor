@@ -7,6 +7,12 @@ const galleryModal = document.getElementById("gallery-modal");
 const galleryClose = document.getElementById("gallery-close");
 const galleryGrid = document.getElementById("gallery-grid");
 
+// Snapshot viewer elements
+const snapshotViewer = document.getElementById("snapshot-viewer");
+const snapshotViewerCanvas = document.getElementById("snapshot-canvas");
+const snapshotViewerClose = document.getElementById("snapshot-close");
+const snapshotTitle = document.getElementById("snapshot-title");
+
 const ctx = overlay.getContext("2d");
 
 let tracker = null;
@@ -204,60 +210,14 @@ function scheduleSubjectSnapshot(id) {
 }
 
 function takeSnapshot(id) {
-  if (!video || video.readyState < 2 || !tracker) return;
+  if (!video || video.readyState < 2) return;
 
-  // Find the subject by ID (prefer an active one)
-  const subject =
-    tracker.subjects.find((s) => s.id === id && s.active) ||
-    tracker.subjects.find((s) => s.id === id);
-
-  if (!subject) return;
-
-  const frameWidth = video.videoWidth;
-  const frameHeight = video.videoHeight;
-  if (!frameWidth || !frameHeight || !overlay.width || !overlay.height) return;
-
-  const overlayW = overlay.width;
-  const overlayH = overlay.height;
-
-  // Replicate the object-fit: cover transform to map overlay coords -> video coords
-  const scale = Math.max(overlayW / frameWidth, overlayH / frameHeight);
-  const displayW = frameWidth * scale;
-  const displayH = frameHeight * scale;
-  const offsetX = (overlayW - displayW) / 2;
-  const offsetY = (overlayH - displayH) / 2;
-
-  // Subject box in overlay coordinates
-  const boxX = subject.x;
-  const boxY = subject.y;
-  const boxW = subject.w;
-  const boxH = subject.h;
-
-  // Map subject box to source coordinates on the video frame
-  let sx = (boxX - offsetX) / scale;
-  let sy = (boxY - offsetY) / scale;
-  let sw = boxW / scale;
-  let sh = boxH / scale;
-
-  // Clamp to video bounds
-  if (sx < 0) {
-    sw += sx;
-    sx = 0;
-  }
-  if (sy < 0) {
-    sh += sy;
-    sy = 0;
-  }
-  if (sx + sw > frameWidth) {
-    sw = frameWidth - sx;
-  }
-  if (sy + sh > frameHeight) {
-    sh = frameHeight - sy;
-  }
-  if (sw <= 0 || sh <= 0) return;
+  const frameWidth = video.videoWidth || overlay.width;
+  const frameHeight = video.videoHeight || overlay.height;
+  if (!frameWidth || !frameHeight) return;
 
   const targetWidth = 160;
-  const aspect = boxW > 0 && boxH > 0 ? boxW / boxH : sw / sh;
+  const aspect = frameWidth / frameHeight;
   const targetHeight = Math.round(targetWidth / aspect);
 
   const canvas = document.createElement("canvas");
@@ -267,17 +227,7 @@ function takeSnapshot(id) {
   canvas.title = `ID ${id.toString().padStart(3, "0")}`;
 
   const cctx = canvas.getContext("2d");
-  cctx.drawImage(
-    video,
-    sx,
-    sy,
-    sw,
-    sh,
-    0,
-    0,
-    targetWidth,
-    targetHeight
-  );
+  cctx.drawImage(video, 0, 0, targetWidth, targetHeight);
 
   snapshots.push({
     id,
@@ -312,7 +262,17 @@ function renderGallery() {
       .padStart(2, "0")}:${d.getSeconds().toString().padStart(2, "0")}`;
     timeLabel.textContent = `${dateStr} ${timeStr}`;
 
-    item.appendChild(snap.canvas);
+    // Clone the canvas node so it's not moved out of snapshots array
+    const thumbCanvas = snap.canvas.cloneNode(true);
+    thumbCanvas.getContext("2d").drawImage(snap.canvas, 0, 0);
+    thumbCanvas.className = "snapshot";
+    thumbCanvas.title = `ID ${snap.id.toString().padStart(3, "0")}`;
+
+    thumbCanvas.addEventListener("click", () => {
+      openSnapshotViewer(snap);
+    });
+
+    item.appendChild(thumbCanvas);
     item.appendChild(idLabel);
     item.appendChild(timeLabel);
     galleryGrid.appendChild(item);
@@ -386,6 +346,44 @@ function closeGallery() {
   galleryModal.setAttribute("aria-hidden", "true");
 }
 
+function openSnapshotViewer(snap) {
+  if (!snapshotViewer || !snapshotViewerCanvas || !snap) return;
+
+  const srcCanvas = snap.canvas;
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+
+  snapshotViewerCanvas.width = w;
+  snapshotViewerCanvas.height = h;
+
+  const ctx = snapshotViewerCanvas.getContext("2d");
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(srcCanvas, 0, 0, w, h);
+
+  if (snapshotTitle) {
+    const d = new Date(snap.timestamp);
+    const dateStr = `${d.getFullYear()}-${(d.getMonth() + 1)
+      .toString()
+      .padStart(2, "0")}-${d.getDate().toString().padStart(2, "0")}`;
+    const timeStr = `${d.getHours().toString().padStart(2, "0")}:${d
+      .getMinutes()
+      .toString()
+      .padStart(2, "0")}:${d.getSeconds().toString().padStart(2, "0")}`;
+    snapshotTitle.textContent = `ID ${snap.id
+      .toString()
+      .padStart(3, "0")} • ${dateStr} ${timeStr}`;
+  }
+
+  snapshotViewer.classList.add("open");
+  snapshotViewer.setAttribute("aria-hidden", "false");
+}
+
+function closeSnapshotViewer() {
+  if (!snapshotViewer) return;
+  snapshotViewer.classList.remove("open");
+  snapshotViewer.setAttribute("aria-hidden", "true");
+}
+
 if (galleryToggle) {
   galleryToggle.addEventListener("click", () => {
     openGallery();
@@ -402,6 +400,20 @@ if (galleryModal) {
   galleryModal.addEventListener("click", (e) => {
     if (e.target === galleryModal || e.target.classList.contains("gallery-backdrop")) {
       closeGallery();
+    }
+  });
+}
+
+if (snapshotViewerClose) {
+  snapshotViewerClose.addEventListener("click", () => {
+    closeSnapshotViewer();
+  });
+}
+
+if (snapshotViewer) {
+  snapshotViewer.addEventListener("click", (e) => {
+    if (e.target === snapshotViewer || e.target.classList.contains("snapshot-backdrop")) {
+      closeSnapshotViewer();
     }
   });
 }

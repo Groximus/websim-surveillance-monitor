@@ -82,6 +82,21 @@ body {
   display: flex;
 }
 
+/* Snapshot viewer (full-size single image) */
+
+#snapshot-viewer {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+}
+
+#snapshot-viewer.open {
+  display: flex;
+}
+
 .gallery-backdrop {
   position: absolute;
   inset: 0;
@@ -100,6 +115,67 @@ body {
   box-shadow: 0 18px 45px rgba(0, 0, 0, 0.8);
   display: flex;
   flex-direction: column;
+}
+
+/* Snapshot viewer internal layout */
+
+.snapshot-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+}
+
+.snapshot-dialog {
+  position: relative;
+  width: 94%;
+  max-width: 720px;
+  max-height: 88%;
+  background: #050607;
+  border-radius: 10px;
+  border: 1px solid #2d3748;
+  padding: 10px;
+  box-shadow: 0 22px 55px rgba(0, 0, 0, 0.9);
+  display: flex;
+  flex-direction: column;
+}
+
+.snapshot-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: #a0aec0;
+  margin-bottom: 8px;
+}
+
+#snapshot-close {
+  border: none;
+  background: transparent;
+  color: #a0aec0;
+  cursor: pointer;
+  padding: 2px 4px;
+  font-size: 14px;
+}
+
+#snapshot-close:hover {
+  color: #e2e8f0;
+}
+
+.snapshot-body {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#snapshot-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 6px;
+  border: 1px solid #2d3748;
+  background: #000;
 }
 
 .gallery-header {
@@ -318,5 +394,10 @@ body {
   #gallery-dialog {
     width: 94%;
     max-height: 82%;
+  }
+
+  .snapshot-dialog {
+    width: 96%;
+    max-height: 86%;
   }
 }
