@@ -442,12 +442,8 @@ class MotionTracker {
       track.vx = (cx - cxPrev) / dt;
       track.vy = (cy - cyPrev) / dt;
 
-      // Temporal smoothing for box size/position
-      const alpha = 0.6;
-      track.x = alpha * box.x + (1 - alpha) * track.x;
-      track.y = alpha * box.y + (1 - alpha) * track.y;
-      track.w = alpha * box.w + (1 - alpha) * track.w;
-      track.h = alpha * box.h + (1 - alpha) * track.h;
+      // Expand box to fully cover both previous track and current detection
+      this._growTrackToIncludeBox(track, box);
 
       track.lastSeen = now;
       track.missedFrames = 0;
@@ -497,11 +493,8 @@ class MotionTracker {
 
       // 1) If very similar to an existing subject, merge into it instead of creating new
       if (mostSimilar && bestSimilarity > similarityThreshold) {
-        const alpha = 0.7;
-        mostSimilar.x = alpha * box.x + (1 - alpha) * mostSimilar.x;
-        mostSimilar.y = alpha * box.y + (1 - alpha) * mostSimilar.y;
-        mostSimilar.w = alpha * box.w + (1 - alpha) * mostSimilar.w;
-        mostSimilar.h = alpha * box.h + (1 - alpha) * mostSimilar.h;
+        // Merge this detection into the existing subject, expanding to cover both
+        this._growTrackToIncludeBox(mostSimilar, box);
         mostSimilar.lastSeen = now;
         mostSimilar.missedFrames = 0;
         mostSimilar.active = true;
@@ -511,11 +504,8 @@ class MotionTracker {
       // 2) In single person mode, never create new subjects – force-assign to the only active one
       if (singlePersonMode && activeSubjects.length > 0) {
         const s = activeSubjects[0];
-        const alpha = 0.6;
-        s.x = alpha * box.x + (1 - alpha) * s.x;
-        s.y = alpha * box.y + (1 - alpha) * s.y;
-        s.w = alpha * box.w + (1 - alpha) * s.w;
-        s.h = alpha * box.h + (1 - alpha) * s.h;
+        // In single-person mode, always grow the single subject to include the new detection
+        this._growTrackToIncludeBox(s, box);
         s.lastSeen = now;
         s.missedFrames = 0;
         s.active = true;
@@ -527,11 +517,8 @@ class MotionTracker {
       const proximityLimit = this.matchDistance * 1.5;
       if (closestSubject && closestDist < proximityLimit) {
         const s = closestSubject;
-        const alpha = 0.65;
-        s.x = alpha * box.x + (1 - alpha) * s.x;
-        s.y = alpha * box.y + (1 - alpha) * s.y;
-        s.w = alpha * box.w + (1 - alpha) * s.w;
-        s.h = alpha * box.h + (1 - alpha) * s.h;
+        // Grow the closest known subject to fully include this detection
+        this._growTrackToIncludeBox(s, box);
         s.lastSeen = now;
         s.missedFrames = 0;
         s.active = true;
@@ -596,6 +583,32 @@ class MotionTracker {
 
     // Suppress duplicate tracks that overlap the same person area
     this._suppressDuplicateTracks();
+  }
+
+  _growTrackToIncludeBox(track, box) {
+    // Build union of track box and detection box
+    let x1 = Math.min(track.x, box.x);
+    let y1 = Math.min(track.y, box.y);
+    let x2 = Math.max(track.x + track.w, box.x + box.w);
+    let y2 = Math.max(track.y + track.h, box.y + box.h);
+
+    // Add a small margin so we slightly overestimate the silhouette
+    const margin = 0.04 * Math.max(this.width, this.height);
+    x1 -= margin;
+    y1 -= margin;
+    x2 += margin;
+    y2 += margin;
+
+    // Clamp to frame
+    x1 = Math.max(0, x1);
+    y1 = Math.max(0, y1);
+    x2 = Math.min(this.width, x2);
+    y2 = Math.min(this.height, y2);
+
+    track.x = x1;
+    track.y = y1;
+    track.w = Math.max(1, x2 - x1);
+    track.h = Math.max(1, y2 - y1);
   }
 
   _suppressDuplicateTracks() {
