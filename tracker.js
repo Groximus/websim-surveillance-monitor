@@ -202,10 +202,10 @@ class MotionTracker {
     const maxArea = frameArea * this.maxBoxAreaRatio;
 
     for (const r of regions) {
-      const x = r.minX * bs;
-      const y = r.minY * bs;
-      const w = (r.maxX - r.minX + 1) * bs;
-      const h = (r.maxY - r.minY + 1) * bs;
+      let x = r.minX * bs;
+      let y = r.minY * bs;
+      let w = (r.maxX - r.minX + 1) * bs;
+      let h = (r.maxY - r.minY + 1) * bs;
 
       const area = w * h;
       if (area < minArea || area > maxArea) continue;
@@ -215,8 +215,45 @@ class MotionTracker {
       if (aspect < 0.25 || aspect > 3.5) continue;
 
       // Apply a stronger filter that keeps only "person-like" regions
-      const candidate = { x, y, w, h };
+      let candidate = { x, y, w, h };
       if (!this._isPersonLike(candidate)) continue;
+
+      // Expand the box around its center so we capture the whole silhouette,
+      // not just the most active (moving) part.
+      const frameW = this.procWidth;
+      const frameH = this.procHeight;
+
+      const cx = candidate.x + candidate.w / 2;
+      const cy = candidate.y + candidate.h / 2;
+
+      // Inflate factors: taller and slightly wider
+      const inflateH = 1.9;
+      const inflateW = 1.35;
+
+      let newH = candidate.h * inflateH;
+      let newW = candidate.w * inflateW;
+
+      // Clamp maximum size so we don't span the whole frame
+      const maxH = frameH * 0.98;
+      const maxW = frameW * 0.9;
+      if (newH > maxH) newH = maxH;
+      if (newW > maxW) newW = maxW;
+
+      let newX = cx - newW / 2;
+      let newY = cy - newH / 2;
+
+      // Clamp to frame bounds
+      if (newX < 0) newX = 0;
+      if (newY < 0) newY = 0;
+      if (newX + newW > frameW) newX = frameW - newW;
+      if (newY + newH > frameH) newY = frameH - newH;
+
+      candidate = {
+        x: newX,
+        y: newY,
+        w: newW,
+        h: newH,
+      };
 
       boxes.push(candidate);
     }
