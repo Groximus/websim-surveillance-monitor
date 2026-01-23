@@ -231,9 +231,9 @@ class MotionTracker {
       const cx = candidate.x + candidate.w / 2;
       const cy = candidate.y + candidate.h / 2;
 
-      // Inflate factors: make the box even taller and wider to approximate the whole visible person
-      const inflateH = 2.7;
-      const inflateW = 1.9;
+      // Inflate factors: much taller and wider to approximate the whole visible person
+      const inflateH = 2.4;
+      const inflateW = 1.6;
 
       let newH = candidate.h * inflateH;
       let newW = candidate.w * inflateW;
@@ -267,40 +267,156 @@ class MotionTracker {
   }
 
   /**
-   * Heuristic to keep only regions that look like a person silhouette.
-   * This is NOT a real model – just geometric rules:
-   * - Tall-ish (height >> width)
-   * - Large enough on screen
-   * - Not spanning almost the whole frame
-   * - Centered within a plausible vertical band
+   * Heuristic to keep only regions that look like a human.
+   *
+   * This method builds an internal "repertoire" of plausible human shapes:
+   *  - Full‑body standing person (tall and not too wide)
+   *  - Upper‑body / torso crop (medium height, moderate width)
+   *  - Close‑up face / shoulders (shorter but still roughly vertical)
+   *  - Seated / crouched person (wider but still person-like)
+   *
+   * Each pattern encodes expected aspect ratio, size on screen, and vertical
+   * position; we score the box against all of them and accept only if at
+   * least one pattern reaches a strong match.
    */
   _isPersonLike(box) {
-    const { x, y, w, h } = box;
+    const score = this._humanRepertoireScore(box);
+    // Require a reasonably strong match to *some* human archetype.
+    // This lets you keep still people and different crops, but rejects
+    // random moving objects.
+    return score >= 0.55;
+  }
 
+  /**
+   * Internal "human repertoire" scorer.
+   * Returns a score in [0,1] representing how human‑like a box is
+   * according to several archetypes (full‑body, torso, face, seated).
+   */
+  _humanRepertoireScore(box) {
+    const { x, y, w, h } = box;
     const frameW = this.procWidth;
     const frameH = this.procHeight;
 
+    if (w <= 0 || h <= 0) return 0;
+
     const aspect = w / h; // width / height
-
-    // Person is usually taller than wide, but not an ultra-thin line
-    if (aspect < 0.25 || aspect > 0.9) return false;
-
-    // Size relative to frame
     const hRatio = h / frameH;
     const wRatio = w / frameW;
-
-    // Require a minimum vertical coverage so tiny flickers/objects are dropped
-    if (hRatio < 0.25 || hRatio > 0.95) return false;
-
-    // Too narrow or spanning almost full width is unlikely to be a single person
-    if (wRatio < 0.05 || wRatio > 0.6) return false;
-
-    // Vertical position: center of the box should be within a plausible band
+    const cx = x + w / 2;
     const cy = y + h / 2;
+    const cxNorm = cx / frameW;
     const cyNorm = cy / frameH;
-    if (cyNorm < 0.10 || cyNorm > 0.98) return false;
 
-    return true;
+    // Hard reject obviously impossible human shapes early
+    if (hRatio < 0.08 || hRatio > 0.98) return 0; // far too tiny or almost full height
+    if (wRatio < 0.03 || wRatio > 0.9) return 0;  // needle‑thin or spanning almost entire width
+
+    // Archetypes: each has a plausible range for aspect, size and vertical band
+    const archetypes = [
+      // Full‑body standing person
+      {
+        name: "fullBody",
+        aspectMin: 0.25,
+        aspectMax: 0.6,
+        hMin: 0.35,
+        hMax: 0.9,
+        wMin: 0.05,
+        wMax: 0.45,
+        cyMin: 0.25,
+        cyMax: 0.95,
+        weight: 1.0,
+      },
+      // Torso / upper‑body crop
+      {
+        name: "torso",
+        aspectMin: 0.4,
+        aspectMax: 0.9,
+        hMin: 0.18,
+        hMax: 0.6,
+        wMin: 0.08,
+        wMax: 0.55,
+        cyMin: 0.15,
+        cyMax: 0.8,
+        weight: 0.9,
+      },
+      // Face / shoulders close‑up
+      {
+        name: "face",
+        aspectMin: 0.6,
+        aspectMax: 1.4,
+        hMin: 0.10,
+        hMax: 0.35,
+        wMin: 0.08,
+        wMax: 0.5,
+        cyMin: 0.10,
+        cyMax: 0.75,
+        weight: 0.8,
+      },
+      // Seated / crouched (wider silhouette, lower center)
+      {
+        name: "seated",
+        aspectMin: 0.6,
+        aspectMax: 1.4,
+        hMin: 0.20,
+        hMax: 0.6,
+        wMin: 0.12,
+        wMax: 0.7,
+        cyMin: 0.35,
+        cyMax: 1.0,
+        weight: 0.85,
+      },
+    ];
+
+    let bestScore = 0;
+
+    for (const a of archetypes) {
+      // If we fall completely outside hard ranges for an archetype,
+      // consider the match extremely weak.
+      if (aspect < a.aspectMin * 0.6 || aspect > a.aspectMax * 1.5) continue;
+      if (hRatio < a.hMin * 0.5 || hRatio > a.hMax * 1.4) continue;
+      if (wRatio < a.wMin * 0.5 || wRatio > a.wMax * 1.5) continue;
+      if (cyNorm < a.cyMin * 0.5 || cyNorm > a.cyMax * 1.2) continue;
+
+      // Soft scoring inside ranges:
+      const aspectMid = (a.aspectMin + a.aspectMax) / 2;
+      const aspectRange = (a.aspectMax - a.aspectMin) / 2 || 0.0001;
+      const aspectNorm = Math.max(0, 1 - Math.abs(aspect - aspectMid) / (aspectRange * 2));
+
+      const hMid = (a.hMin + a.hMax) / 2;
+      const hRange = (a.hMax - a.hMin) / 2 || 0.0001;
+      const hNorm = Math.max(0, 1 - Math.abs(hRatio - hMid) / (hRange * 2));
+
+      const wMid = (a.wMin + a.wMax) / 2;
+      const wRange = (a.wMax - a.wMin) / 2 || 0.0001;
+      const wNorm = Math.max(0, 1 - Math.abs(wRatio - wMid) / (wRange * 2));
+
+      const cyMid = (a.cyMin + a.cyMax) / 2;
+      const cyRange = (a.cyMax - a.cyMin) / 2 || 0.0001;
+      const cyNormScore = Math.max(0, 1 - Math.abs(cyNorm - cyMid) / (cyRange * 2));
+
+      // Combine into a pattern score; emphasize aspect & vertical coverage
+      const patternScore =
+        (aspectNorm * 0.35 +
+          hNorm * 0.3 +
+          wNorm * 0.15 +
+          cyNormScore * 0.2) * a.weight;
+
+      if (patternScore > bestScore) {
+        bestScore = patternScore;
+      }
+    }
+
+    // Slight penalty if the box is extremely off‑center horizontally,
+    // which is unusual for a single subject at close range.
+    const centerOffset = Math.abs(cxNorm - 0.5);
+    const centerPenalty = Math.min(0.25, centerOffset * 0.5);
+    bestScore = Math.max(0, bestScore - centerPenalty);
+
+    // Clamp score to [0,1]
+    if (bestScore < 0) bestScore = 0;
+    if (bestScore > 1) bestScore = 1;
+
+    return bestScore;
   }
 
   _mergeOverlappingBoxes(boxes) {
@@ -457,8 +573,8 @@ class MotionTracker {
         const centerX = track.x + track.w / 2;
         const centerY = track.y + track.h / 2;
 
-        const expandW = 1.3;
-        const expandH = 1.6;
+        const expandW = 1.2;
+        const expandH = 1.4;
 
         let newW = track.w * expandW;
         let newH = track.h * expandH;
@@ -800,8 +916,8 @@ class MotionTracker {
       const cx = p.x + p.w / 2;
       const cy = p.y + p.h / 2;
 
-      const inflateW = 1.5;
-      const inflateH = 1.9;
+      const inflateW = 1.3;
+      const inflateH = 1.6;
 
       let newW = p.w * inflateW;
       let newH = p.h * inflateH;
