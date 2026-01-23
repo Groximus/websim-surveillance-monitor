@@ -2,19 +2,11 @@ const video = document.getElementById("video");
 const overlay = document.getElementById("overlay");
 const activeList = document.getElementById("active-list");
 const logEl = document.getElementById("log");
-const galleryBtn = document.getElementById("gallery-btn");
-const galleryPanel = document.getElementById("gallery-panel");
-const galleryClose = document.getElementById("gallery-close");
-const galleryList = document.getElementById("gallery-list");
 
 const ctx = overlay.getContext("2d");
 
 let tracker = null;
 let lastSnapshotSave = 0;
-
-// per-subject snapshot timers and gallery data
-const subjectSnapshotTimers = new Map(); // id -> timeoutId
-const galleryItems = []; // { id, timestamp, dataUrl }
 
 function setupCamera() {
   const constraints = {
@@ -46,8 +38,6 @@ function resizeCanvas() {
 }
 
 function startLoop() {
-  setupGalleryUI();
-
   function frame() {
     if (!tracker) {
       requestAnimationFrame(frame);
@@ -181,7 +171,6 @@ function updateUI(subjects) {
   currentIds.forEach((id) => {
     if (!lastIds.has(id)) {
       appendLog(`Subject detected`, id);
-      scheduleSubjectSnapshot(id);
     }
   });
 
@@ -248,110 +237,6 @@ function saveSnapshotPeriodically() {
   } catch (e) {
     console.warn("Snapshot store failed:", e);
   }
-}
-
-function scheduleSubjectSnapshot(id) {
-  if (subjectSnapshotTimers.has(id)) return;
-
-  const timeoutId = setTimeout(() => {
-    subjectSnapshotTimers.delete(id);
-    captureSubjectSnapshot(id);
-  }, 5000);
-
-  subjectSnapshotTimers.set(id, timeoutId);
-}
-
-function captureSubjectSnapshot(id) {
-  if (!tracker || !video || video.readyState < 2) return;
-
-  const subject = tracker.subjects
-    ? tracker.subjects.find((s) => s.id === id && s.active)
-    : null;
-
-  if (!subject) return;
-
-  // Ensure bounding box is within video/overlay bounds
-  const x = Math.max(0, subject.x);
-  const y = Math.max(0, subject.y);
-  const w = Math.max(1, Math.min(overlay.width - x, subject.w));
-  const h = Math.max(1, Math.min(overlay.height - y, subject.h));
-
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const cctx = canvas.getContext("2d");
-
-  // Crop the subject area from the video frame
-  cctx.drawImage(video, x, y, w, h, 0, 0, w, h);
-
-  const dataUrl = canvas.toDataURL("image/png");
-  const item = {
-    id,
-    timestamp: Date.now(),
-    dataUrl,
-  };
-
-  galleryItems.push(item);
-  renderGallery();
-}
-
-function setupGalleryUI() {
-  if (!galleryBtn || !galleryPanel || !galleryClose) return;
-
-  galleryBtn.addEventListener("click", () => {
-    galleryPanel.classList.add("open");
-  });
-
-  galleryClose.addEventListener("click", () => {
-    galleryPanel.classList.remove("open");
-  });
-
-  // Close on backdrop tap if user taps outside the inner content
-  galleryPanel.addEventListener("click", (e) => {
-    if (e.target === galleryPanel) {
-      galleryPanel.classList.remove("open");
-    }
-  });
-}
-
-function renderGallery() {
-  if (!galleryList) return;
-
-  galleryList.innerHTML = "";
-
-  galleryItems.forEach((item) => {
-    const wrapper = document.createElement("div");
-    wrapper.className = "gallery-item";
-
-    const img = document.createElement("img");
-    img.src = item.dataUrl;
-    img.alt = `Subject ${item.id}`;
-
-    const meta = document.createElement("div");
-    meta.className = "gallery-meta";
-
-    const idSpan = document.createElement("div");
-    idSpan.className = "gallery-id";
-    idSpan.textContent = `ID ${item.id.toString().padStart(3, "0")}`;
-
-    const time = new Date(item.timestamp);
-    const tStr = `${time.getHours().toString().padStart(2, "0")}:${time
-      .getMinutes()
-      .toString()
-      .padStart(2, "0")}:${time.getSeconds().toString().padStart(2, "0")}`;
-
-    const timeSpan = document.createElement("div");
-    timeSpan.className = "gallery-time";
-    timeSpan.textContent = tStr;
-
-    meta.appendChild(idSpan);
-    meta.appendChild(timeSpan);
-
-    wrapper.appendChild(img);
-    wrapper.appendChild(meta);
-
-    galleryList.appendChild(wrapper);
-  });
 }
 
 // Adjust canvas when layout changes

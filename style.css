@@ -30,27 +30,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  position: relative;
-}
-
-/* Gallery button */
-
-#gallery-btn {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 10;
-  padding: 4px 10px;
-  font-size: 11px;
-  border-radius: 999px;
-  border: 1px solid #2d3748;
-  background: rgba(15, 19, 26, 0.9);
-  color: #e4e7eb;
-  cursor: pointer;
-}
-
-#gallery-btn:active {
-  transform: scale(0.97);
 }
 
 /* Camera feed top middle */
@@ -189,84 +168,6 @@ body {
   scrollbar-color: #4a5568 transparent;
 }
 
-/* Gallery panel */
-
-#gallery-panel {
-  position: fixed;
-  inset: 0;
-  background: rgba(3, 4, 6, 0.92);
-  z-index: 20;
-  display: none;
-  flex-direction: column;
-  padding: 12px;
-}
-
-#gallery-panel.open {
-  display: flex;
-}
-
-#gallery-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: #a0aec0;
-}
-
-#gallery-close {
-  border: none;
-  background: transparent;
-  color: #e4e7eb;
-  font-size: 16px;
-  line-height: 1;
-  padding: 2px 4px;
-  cursor: pointer;
-}
-
-#gallery-list {
-  flex: 1;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
-  gap: 8px;
-  overflow-y: auto;
-  font-size: 10px;
-}
-
-.gallery-item {
-  background: #0c0f13;
-  border-radius: 6px;
-  border: 1px solid #22252b;
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.gallery-item img {
-  width: 100%;
-  border-radius: 4px;
-  display: block;
-}
-
-.gallery-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.gallery-id {
-  color: #4fd1c5;
-  font-variant-numeric: tabular-nums;
-}
-
-.gallery-time {
-  color: #a0aec0;
-  font-variant-numeric: tabular-nums;
-}
-
 #active-list::-webkit-scrollbar,
 #log::-webkit-scrollbar {
   width: 4px;
@@ -297,9 +198,5 @@ body {
 
   #active-list {
     font-size: 10px;
-  }
-
-  #gallery-list {
-    grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
   }
 }

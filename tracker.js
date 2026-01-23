@@ -226,9 +226,10 @@ class MotionTracker {
       const cx = candidate.x + candidate.w / 2;
       const cy = candidate.y + candidate.h / 2;
 
-      // Inflate factors: taller and slightly wider
-      const inflateH = 1.9;
-      const inflateW = 1.35;
+      // Inflate factors: make the box significantly taller and wider so it
+      // tends to cover the entire person instead of just a moving limb.
+      const inflateH = 2.4;
+      const inflateW = 1.6;
 
       let newH = candidate.h * inflateH;
       let newW = candidate.w * inflateW;
@@ -534,23 +535,90 @@ class MotionTracker {
       }
 
       // 4) Only now, if it's not similar and not close to any existing subject,
-      // allow creating a truly new subject.
-      const subject = {
-        id: this.nextId++,
-        x: box.x,
-        y: box.y,
-        w: box.w,
-        h: box.h,
-        vx: 0,
-        vy: 0,
-        active: true,
-        startedAt: now,
-        lastSeen: now,
-        missedFrames: 0,
-      };
+      // do NOT immediately create a new subject. Instead, accumulate this as a
+      // pending candidate that must be seen consistently over several frames.
+      if (!this.pendingCandidates) this.pendingCandidates = [];
 
-      this.subjects.push(subject);
+      const bx = box.x + box.w / 2;
+      const by = box.y + box.h / 2;
+
+      let bestCandIdx = -1;
+      let bestCandDist = Infinity;
+
+      for (let cIdx = 0; cIdx < this.pendingCandidates.length; cIdx++) {
+        const c = this.pendingCandidates[cIdx];
+        const cx = c.x + c.w / 2;
+        const cy = c.y + c.h / 2;
+        const dx = bx - cx;
+        const dy = by - cy;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < bestCandDist && dist < this.matchDistance * 1.5) {
+          bestCandDist = dist;
+          bestCandIdx = cIdx;
+        }
+      }
+
+      if (bestCandIdx >= 0) {
+        // Update existing candidate (smooth towards new box)
+        const c = this.pendingCandidates[bestCandIdx];
+        const alpha = 0.7;
+        c.x = alpha * box.x + (1 - alpha) * c.x;
+        c.y = alpha * box.y + (1 - alpha) * c.y;
+        c.w = alpha * box.w + (1 - alpha) * c.w;
+        c.h = alpha * box.h + (1 - alpha) * c.h;
+        c.frames++;
+        c.matched = true;
+        c.lastSeen = now;
+      } else {
+        // New candidate, seen for the first time
+        this.pendingCandidates.push({
+          x: box.x,
+          y: box.y,
+          w: box.w,
+          h: box.h,
+          frames: 1,
+          matched: true,
+          lastSeen: now,
+        });
+      }
     }
+
+    // Promote stable candidates to real subjects and clean up stale ones
+    if (!this.pendingCandidates) this.pendingCandidates = [];
+    const nextPending = [];
+    for (const c of this.pendingCandidates) {
+      // If a candidate has been matched enough times, treat it as a real subject
+      if (c.frames >= this.minCandidateFrames && c.matched) {
+        const subject = {
+          id: this.nextId++,
+          x: c.x,
+          y: c.y,
+          w: c.w,
+          h: c.h,
+          vx: 0,
+          vy: 0,
+          active: true,
+          startedAt: c.lastSeen,
+          lastSeen: c.lastSeen,
+          missedFrames: 0,
+        };
+        this.subjects.push(subject);
+        // Do not keep this candidate
+        continue;
+      }
+
+      // If not matched this frame, decay its confidence
+      if (!c.matched) {
+        c.frames = Math.max(0, c.frames - 1);
+      }
+
+      // Keep candidates that still have some support
+      if (c.frames > 0) {
+        c.matched = false;
+        nextPending.push(c);
+      }
+    }
+    this.pendingCandidates = nextPending;
 
     // Mark missed tracks
     // Track how many frames in a row have zero detections
