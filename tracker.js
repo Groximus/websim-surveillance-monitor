@@ -20,8 +20,6 @@ class MotionTracker {
     /** @type {TrackedSubject[]} */
     this.subjects = [];
     this.nextId = 1;
-    this.noDetectionFrames = 0;
-
     // Parameters
     this.diffThreshold = 28; // slightly more sensitive to keep motion blobs connected
     this.motionBlockSize = 6; // larger blocks: fewer cells to process -> faster
@@ -32,7 +30,8 @@ class MotionTracker {
     // - Interior subjects can be kept much longer (for still people)
     // - Edge-near subjects are dropped sooner (people exiting frame)
     this.maxMissedFramesEdge = 150;      // keep edge subjects longer (~5s at 30fps)
-    this.maxMissedFramesInterior = 900;  // ~30s at 30fps
+    // Interior subjects should effectively never be dropped for stillness alone
+    this.maxMissedFramesInterior = Number.POSITIVE_INFINITY;
     this.edgeMarginRatio = 0.12;         // 12% of width/height from edges
     this.maxDetectionsPerRegion = 1;
 
@@ -553,13 +552,6 @@ class MotionTracker {
     }
 
     // Mark missed tracks
-    // Track how many frames in a row have zero detections
-    if (boxes.length === 0) {
-      this.noDetectionFrames++;
-    } else {
-      this.noDetectionFrames = 0;
-    }
-
     for (const s of this.subjects) {
       if (!s.active) continue;
       if (s.lastSeen !== now) {
@@ -577,15 +569,11 @@ class MotionTracker {
         const nearBottom = cy > this.height - marginY;
         const isNearEdge = nearLeft || nearRight || nearTop || nearBottom;
 
+        // Only allow dropping subjects when they are near the frame edges;
+        // interior subjects are kept indefinitely (still people are never lost).
         let limit = isNearEdge
           ? this.maxMissedFramesEdge
-          : this.maxMissedFramesInterior;
-
-        // Subjects that have been around for a while get an extra "stillness" grace period
-        const seenDuration = (now - s.startedAt) / 1000;
-        if (seenDuration > 5 && !isNearEdge) {
-          limit *= 1.8;
-        }
+          : Number.POSITIVE_INFINITY;
 
         // If we are close to dropping this subject, do a last, more generous check:
         // see if any current detection is close enough and pull it back instead of losing it.
@@ -615,16 +603,6 @@ class MotionTracker {
         }
 
         if (s.missedFrames > limit) {
-          s.active = false;
-        }
-      }
-    }
-
-    // If we've gone a very long time with absolutely no detections,
-    // consider all remaining tracks as lost (scene is empty).
-    if (this.noDetectionFrames > this.maxMissedFramesInterior) {
-      for (const s of this.subjects) {
-        if (s.active) {
           s.active = false;
         }
       }

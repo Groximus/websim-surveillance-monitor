@@ -87,10 +87,14 @@ function drawOverlay(subjects) {
 
   subjects.forEach((s) => {
     const margin = 4;
-    const x = s.x - margin;
-    const y = s.y - margin;
     const wBox = s.w + margin * 2;
     const hBox = s.h + margin * 2;
+
+    // Center the rectangle on the subject
+    const cx = s.x + s.w / 2;
+    const cy = s.y + s.h / 2;
+    const x = cx - wBox / 2;
+    const y = cy - hBox / 2;
 
     // Outer box
     ctx.strokeStyle = "rgba(79,209,197,0.95)";
