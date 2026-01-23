@@ -26,7 +26,8 @@ class MotionTracker {
     this.motionBlockSize = 4;
     this.minRegionBlocks = 12; // require larger regions to reduce noise
     this.matchDistance = 70;
-    this.maxMissedFrames = 8;
+    // Allow subjects to persist longer when not seen
+    this.maxMissedFrames = 60;
     this.maxDetectionsPerRegion = 1;
 
     // Extra filters
@@ -352,12 +353,18 @@ class MotionTracker {
     }
 
     // Mark missed tracks
+    // If there are no detections at all in this frame (scene is still),
+    // keep existing tracks alive so stationary subjects are not lost.
+    const hasDetections = boxes.length > 0;
+
     for (const s of this.subjects) {
       if (!s.active) continue;
       if (s.lastSeen !== now) {
-        s.missedFrames = (s.missedFrames || 0) + 1;
-        if (s.missedFrames > this.maxMissedFrames) {
-          s.active = false;
+        if (hasDetections) {
+          s.missedFrames = (s.missedFrames || 0) + 1;
+          if (s.missedFrames > this.maxMissedFrames) {
+            s.active = false;
+          }
         }
       }
     }
