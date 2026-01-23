@@ -22,11 +22,16 @@ class MotionTracker {
     this.nextId = 1;
 
     // Parameters
-    this.diffThreshold = 25; // 0-255
+    this.diffThreshold = 30; // pixel difference threshold 0-255
     this.motionBlockSize = 4;
-    this.minRegionBlocks = 5;
-    this.matchDistance = 60;
-    this.maxMissedFrames = 10;
+    this.minRegionBlocks = 12; // require larger regions to reduce noise
+    this.matchDistance = 70;
+    this.maxMissedFrames = 8;
+    this.maxDetectionsPerRegion = 1;
+
+    // Extra filters
+    this.minBoxAreaRatio = 0.01; // min box area relative to frame (1%)
+    this.maxBoxAreaRatio = 0.8;  // discard almost-full-frame blobs
   }
 
   /**
@@ -38,14 +43,210 @@ class MotionTracker {
 
     this.ctx.drawImage(video, 0, 0, this.procWidth, this.procHeight);
     const frame = this.ctx.getImageData(0, 0, this.procWidth, this.procHeight);
-    const motionRegions = this._detectMotionRegions(frame);
+
+    const motionMask = this._computeMotionMask(frame);
+    const motionRegions = this._detectMotionRegions(motionMask);
     const boxes = this._regionsToBoxes(motionRegions);
-    const scaledBoxes = boxes.map((b) => this._scaleBox(b));
+    const mergedBoxes = this._mergeOverlappingBoxes(boxes);
+    const scaledBoxes = mergedBoxes.map((b) => this._scaleBox(b));
 
     const now = performance.now();
     this._updateTracks(scaledBoxes, now);
 
     return this.subjects.filter((s) => s.active);
+  }
+
+  _computeMotionMask(frame) {
+    const { data, width, height } = frame;
+
+    if (!this.background) {
+      // Initialize background model
+      this.background = new Uint8ClampedArray(data.length);
+      this.background.set(data);
+      return new Uint8ClampedArray(width * height); // all zeros
+    }
+
+    const mask = new Uint8ClampedArray(width * height);
+
+    // Simple running average background update
+    const alpha = 0.02;
+    for (let i = 0, j = 0; i < data.length; i += 4, j++) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+
+      const br = this.background[i];
+      const bg = this.background[i + 1];
+      const bb = this.background[i + 2];
+
+      const dr = r - br;
+      const dg = g - bg;
+      const db = b - bb;
+
+      const diff = Math.abs(dr) * 0.3 + Math.abs(dg) * 0.59 + Math.abs(db) * 0.11;
+
+      if (diff > this.diffThreshold) {
+        mask[j] = 1;
+      } else {
+        mask[j] = 0;
+      }
+
+      // Update background towards current frame
+      this.background[i] = br + alpha * (r - br);
+      this.background[i + 1] = bg + alpha * (g - bg);
+      this.background[i + 2] = bb + alpha * (b - bb);
+    }
+
+    return mask;
+  }
+
+  _detectMotionRegions(mask) {
+    const w = this.procWidth;
+    const h = this.procHeight;
+    const bs = this.motionBlockSize;
+    const bw = Math.floor(w / bs);
+    const bh = Math.floor(h / bs);
+
+    const blockActive = new Uint8Array(bw * bh);
+
+    // Aggregate motion into blocks
+    for (let by = 0; by < bh; by++) {
+      for (let bx = 0; bx < bw; bx++) {
+        let count = 0;
+        for (let y = 0; y < bs; y++) {
+          for (let x = 0; x < bs; x++) {
+            const ix = bx * bs + x;
+            const iy = by * bs + y;
+            const idx = iy * w + ix;
+            if (mask[idx]) count++;
+          }
+        }
+        const idxBlock = by * bw + bx;
+        // Require significant motion inside block
+        blockActive[idxBlock] = count > (bs * bs * 0.4) ? 1 : 0;
+      }
+    }
+
+    // Connected components (4-neighbour) on block grid
+    const visited = new Uint8Array(bw * bh);
+    const regions = [];
+
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+
+    for (let by = 0; by < bh; by++) {
+      for (let bx = 0; bx < bw; bx++) {
+        const idx = by * bw + bx;
+        if (!blockActive[idx] || visited[idx]) continue;
+
+        const queue = [[bx, by]];
+        visited[idx] = 1;
+
+        let minX = bx;
+        let maxX = bx;
+        let minY = by;
+        let maxY = by;
+        let blocks = 0;
+
+        while (queue.length) {
+          const [cx, cy] = queue.shift();
+          blocks++;
+          if (cx < minX) minX = cx;
+          if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy;
+          if (cy > maxY) maxY = cy;
+
+          for (const [dx, dy] of dirs) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= bw || ny >= bh) continue;
+            const nidx = ny * bw + nx;
+            if (!blockActive[nidx] || visited[nidx]) continue;
+            visited[nidx] = 1;
+            queue.push([nx, ny]);
+          }
+        }
+
+        if (blocks >= this.minRegionBlocks) {
+          regions.push({
+            minX,
+            minY,
+            maxX,
+            maxY,
+            blocks,
+          });
+        }
+      }
+    }
+
+    return regions;
+  }
+
+  _regionsToBoxes(regions) {
+    const bs = this.motionBlockSize;
+    const boxes = [];
+
+    const frameArea = this.procWidth * this.procHeight;
+    const minArea = frameArea * this.minBoxAreaRatio;
+    const maxArea = frameArea * this.maxBoxAreaRatio;
+
+    for (const r of regions) {
+      const x = r.minX * bs;
+      const y = r.minY * bs;
+      const w = (r.maxX - r.minX + 1) * bs;
+      const h = (r.maxY - r.minY + 1) * bs;
+
+      const area = w * h;
+      if (area < minArea || area > maxArea) continue;
+
+      const aspect = w / h;
+      if (aspect < 0.3 || aspect > 3.5) continue;
+
+      boxes.push({ x, y, w, h });
+    }
+
+    return boxes;
+  }
+
+  _mergeOverlappingBoxes(boxes) {
+    if (boxes.length <= 1) return boxes;
+
+    // Non-maximum suppression style merge based on IoU
+    const sorted = boxes
+      .map((b) => ({ ...b, area: b.w * b.h }))
+      .sort((a, b) => b.area - a.area);
+
+    const result = [];
+    const used = new Array(sorted.length).fill(false);
+    const iouThresh = 0.3;
+
+    for (let i = 0; i < sorted.length; i++) {
+      if (used[i]) continue;
+      let base = { ...sorted[i] };
+      used[i] = true;
+
+      for (let j = i + 1; j < sorted.length; j++) {
+        if (used[j]) continue;
+        const iou = this._iou(base, sorted[j]);
+        if (iou > iouThresh) {
+          // Merge by expanding base box
+          const nx = Math.min(base.x, sorted[j].x);
+          const ny = Math.min(base.y, sorted[j].y);
+          const nx2 = Math.max(base.x + base.w, sorted[j].x + sorted[j].w);
+          const ny2 = Math.max(base.y + base.h, sorted[j].y + sorted[j].h);
+          base = { x: nx, y: ny, w: nx2 - nx, h: ny2 - ny };
+          used[j] = true;
+        }
+      }
+
+      result.push({ x: base.x, y: base.y, w: base.w, h: base.h });
+    }
+
+    return result;
   }
 
   _scaleBox(box) {
@@ -58,3 +259,158 @@ class MotionTracker {
       h: box.h * scaleY,
     };
   }
+
+  _updateTracks(boxes, now) {
+    // Predict existing tracks with simple constant-velocity model
+    for (const s of this.subjects) {
+      if (!s.active) continue;
+      const dt = (now - s.lastSeen) / 1000;
+      s.predX = s.x + (s.vx || 0) * dt;
+      s.predY = s.y + (s.vy || 0) * dt;
+      s.predW = s.w;
+      s.predH = s.h;
+    }
+
+    // Assign detections to tracks
+    const assignments = new Array(boxes.length).fill(null);
+    const usedTracks = new Set();
+
+    for (let i = 0; i < boxes.length; i++) {
+      const box = boxes[i];
+      let bestTrack = null;
+      let bestScore = Infinity;
+
+      for (const s of this.subjects) {
+        if (!s.active || usedTracks.has(s.id)) continue;
+
+        const score = this._boxDistance(box, {
+          x: s.predX ?? s.x,
+          y: s.predY ?? s.y,
+          w: s.predW ?? s.w,
+          h: s.predH ?? s.h,
+        });
+
+        if (score < bestScore && score < this.matchDistance) {
+          bestScore = score;
+          bestTrack = s;
+        }
+      }
+
+      if (bestTrack) {
+        assignments[i] = bestTrack;
+        usedTracks.add(bestTrack.id);
+      }
+    }
+
+    // Update matched tracks
+    for (let i = 0; i < boxes.length; i++) {
+      const track = assignments[i];
+      const box = boxes[i];
+
+      if (!track) continue;
+
+      const cxPrev = track.x + track.w / 2;
+      const cyPrev = track.y + track.h / 2;
+      const cx = box.x + box.w / 2;
+      const cy = box.y + box.h / 2;
+
+      const dt = (now - track.lastSeen) / 1000 || 1 / 30;
+      track.vx = (cx - cxPrev) / dt;
+      track.vy = (cy - cyPrev) / dt;
+
+      // Temporal smoothing for box size/position
+      const alpha = 0.6;
+      track.x = alpha * box.x + (1 - alpha) * track.x;
+      track.y = alpha * box.y + (1 - alpha) * track.y;
+      track.w = alpha * box.w + (1 - alpha) * track.w;
+      track.h = alpha * box.h + (1 - alpha) * track.h;
+
+      track.lastSeen = now;
+      track.missedFrames = 0;
+    }
+
+    // Create new tracks for unassigned detections
+    for (let i = 0; i < boxes.length; i++) {
+      if (assignments[i]) continue;
+      const box = boxes[i];
+
+      const subject = {
+        id: this.nextId++,
+        x: box.x,
+        y: box.y,
+        w: box.w,
+        h: box.h,
+        vx: 0,
+        vy: 0,
+        active: true,
+        startedAt: now,
+        lastSeen: now,
+        missedFrames: 0,
+      };
+
+      this.subjects.push(subject);
+    }
+
+    // Mark missed tracks
+    for (const s of this.subjects) {
+      if (!s.active) continue;
+      if (s.lastSeen !== now) {
+        s.missedFrames = (s.missedFrames || 0) + 1;
+        if (s.missedFrames > this.maxMissedFrames) {
+          s.active = false;
+        }
+      }
+    }
+  }
+
+  _boxDistance(a, b) {
+    const acx = a.x + a.w / 2;
+    const acy = a.y + a.h / 2;
+    const bcx = b.x + b.w / 2;
+    const bcy = b.y + b.h / 2;
+    const dx = acx - bcx;
+    const dy = acy - bcy;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  _iou(a, b) {
+    const ax1 = a.x;
+    const ay1 = a.y;
+    const ax2 = a.x + a.w;
+    const ay2 = a.y + a.h;
+
+    const bx1 = b.x;
+    const by1 = b.y;
+    const bx2 = b.x + b.w;
+    const by2 = b.y + b.h;
+
+    const ix1 = Math.max(ax1, bx1);
+    const iy1 = Math.max(ay1, by1);
+    const ix2 = Math.min(ax2, bx2);
+    const iy2 = Math.min(ay2, by2);
+
+    const iw = Math.max(0, ix2 - ix1);
+    const ih = Math.max(0, iy2 - iy1);
+    const inter = iw * ih;
+    if (inter <= 0) return 0;
+
+    const union = a.w * a.h + b.w * b.h - inter;
+    return union <= 0 ? 0 : inter / union;
+  }
+
+  /**
+   * Return a snapshot of known subjects (for saving in localStorage)
+   */
+  getSnapshot() {
+    return this.subjects.map((s) => ({
+      id: s.id,
+      x: s.x,
+      y: s.y,
+      w: s.w,
+      h: s.h,
+      active: s.active,
+      startedAt: s.startedAt,
+      lastSeen: s.lastSeen,
+    }));
+  }
+}
