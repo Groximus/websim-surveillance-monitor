@@ -32,7 +32,7 @@ class MotionTracker {
     // Coarser motion grid for faster region detection (bigger blocks = fewer to process)
     this.motionBlockSize = 8;
     this.minRegionBlocks = 5; // adjusted for larger blocks so real subjects are still detected
-    this.matchDistance = 100;
+    this.matchDistance = 70;
 
     // Missed-frame handling:
     // - Interior subjects can be kept much longer (for still people)
@@ -525,6 +525,9 @@ class MotionTracker {
       let closestDist = Infinity;
 
       for (const s of this.subjects) {
+        // Only consider subjects seen recently to avoid reusing very old IDs
+        if (now - s.lastSeen > 2000) continue;
+
         // Compare to last known box for that subject
         const subjBox = {
           x: s.x,
@@ -546,11 +549,9 @@ class MotionTracker {
         }
       }
 
-      // If there's only one active subject, be extremely aggressive about assigning to it
-      // (assume all detections are just different parts/states of that same person)
       // Use a stricter similarity threshold so different people are less likely
       // to be merged into the same subject.
-      const similarityThreshold = 0.8;
+      const similarityThreshold = 0.92;
 
       // 1) If very similar to an existing subject, merge into it instead of creating new
       if (mostSimilar && bestSimilarity > similarityThreshold) {
@@ -573,9 +574,9 @@ class MotionTracker {
       // people into the same ID.
 
       // 3) If this detection is spatially close to any known subject, treat it as that subject,
-      // but require some similarity so different people are less likely to be merged.
-      const proximityLimit = this.matchDistance * 0.9;
-      if (closestSubject && closestDist < proximityLimit && bestSimilarity > 0.3) {
+      // but require strong similarity so different people are not merged.
+      const proximityLimit = this.matchDistance * 0.6;
+      if (closestSubject && closestDist < proximityLimit && bestSimilarity > 0.6) {
         const s = closestSubject;
         const alpha = 0.65;
         s.x = alpha * box.x + (1 - alpha) * s.x;
@@ -670,10 +671,10 @@ class MotionTracker {
 
         const iou = this._iou(a, b);
         const dist = this._boxDistance(a, b);
-        const proximityThresh = Math.max(a.w, a.h) * 1.5;
+        const proximityThresh = Math.max(a.w, a.h) * 1.1;
         
-        // Mark as duplicate if strongly overlapping OR very close (more aggressive)
-        if (iou > 0.2 || dist < proximityThresh) {
+        // Mark as duplicate only if strongly overlapping AND very close
+        if (iou > 0.6 && dist < proximityThresh) {
           // b is newer (started later), mark as duplicate of a
           toDisable.add(b.id);
         }
