@@ -14,6 +14,9 @@ class MotionTracker {
     this.offscreen.height = this.procHeight;
     this.ctx = this.offscreen.getContext("2d", { willReadFrequently: true });
 
+    // Keep the last low-res frame for appearance descriptors
+    this.lastFrame = null;
+
     this.background = null;
     this.frameCount = 0;
 
@@ -45,6 +48,10 @@ class MotionTracker {
     // Extra filters
     this.minBoxAreaRatio = 0.01; // min box area relative to frame (1%)
     this.maxBoxAreaRatio = 0.9;  // discard only near-full-frame blobs
+
+    // Appearance / likeness parameters
+    this.appearanceSampleSize = 6;      // grid size (6x6)
+    this.appearanceBlend = 0.65;        // how much new appearance overwrites old
   }
 
   /**
@@ -56,17 +63,67 @@ class MotionTracker {
 
     this.ctx.drawImage(video, 0, 0, this.procWidth, this.procHeight);
     const frame = this.ctx.getImageData(0, 0, this.procWidth, this.procHeight);
+    this.lastFrame = frame;
 
     const motionMask = this._computeMotionMask(frame);
     const motionRegions = this._detectMotionRegions(motionMask);
     const boxes = this._regionsToBoxes(motionRegions);
     const mergedBoxes = this._mergeOverlappingBoxes(boxes);
+
+    // Compute appearance descriptors for each merged box at processing resolution
+    const descriptors = mergedBoxes.map((b) =>
+      this._computeAppearanceDescriptor(b, frame)
+    );
+
     const scaledBoxes = mergedBoxes.map((b) => this._scaleBox(b));
 
     const now = performance.now();
-    this._updateTracks(scaledBoxes, now);
+    this._updateTracks(scaledBoxes, now, descriptors, frame);
 
     return this.subjects.filter((s) => s.active);
+  }
+
+  /**
+   * Compute a simple appearance descriptor (likeness) for a box in
+   * processing-resolution coordinates using a small grayscale grid.
+   */
+  _computeAppearanceDescriptor(box, frame) {
+    if (!frame) return null;
+    const { data, width, height } = frame;
+    const { x, y, w, h } = box;
+
+    if (w < 4 || h < 4) return null;
+
+    const grid = this.appearanceSampleSize;
+    const desc = new Float32Array(grid * grid);
+
+    for (let gy = 0; gy < grid; gy++) {
+      for (let gx = 0; gx < grid; gx++) {
+        const px = Math.min(
+          width - 1,
+          Math.max(0, Math.round(x + ((gx + 0.5) / grid) * w))
+        );
+        const py = Math.min(
+          height - 1,
+          Math.max(0, Math.round(y + ((gy + 0.5) / grid) * h))
+        );
+        const idx = (py * width + px) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+        desc[gy * grid + gx] = gray / 255; // normalize to [0,1]
+      }
+    }
+
+    // L2 normalize descriptor
+    let norm = 0;
+    for (let i = 0; i < desc.length; i++) norm += desc[i] * desc[i];
+    norm = Math.sqrt(norm);
+    if (norm < 1e-6) return null;
+    for (let i = 0; i < desc.length; i++) desc[i] /= norm;
+
+    return desc;
   }
 
   _computeMotionMask(frame) {
@@ -385,7 +442,7 @@ class MotionTracker {
     };
   }
 
-  _updateTracks(boxes, now) {
+  _updateTracks(boxes, now, descriptors, frame) {
     // Predict existing tracks with simple constant-velocity model
     for (const s of this.subjects) {
       if (!s.active) continue;
@@ -404,6 +461,7 @@ class MotionTracker {
       const box = boxes[i];
       let bestTrack = null;
       let bestScore = Infinity;
+      const appearance = descriptors ? descriptors[i] : null;
 
       for (const s of this.subjects) {
         if (!s.active || usedTracks.has(s.id)) continue;
@@ -415,6 +473,7 @@ class MotionTracker {
           h: s.predH ?? s.h,
         });
 
+        // We do not use appearance here; this is just a coarse gating
         if (score < bestScore && score < this.matchDistance) {
           bestScore = score;
           bestTrack = s;
@@ -433,6 +492,7 @@ class MotionTracker {
       const box = boxes[i];
 
       if (!track) continue;
+      const appearance = descriptors ? descriptors[i] : null;
 
       const prevCenterX = track.centerX ?? (track.x + track.w / 2);
       const prevCenterY = track.centerY ?? (track.y + track.h / 2);
@@ -505,6 +565,26 @@ class MotionTracker {
         if (track.y + track.h > this.height) track.y = this.height - track.h;
       }
 
+      // Update appearance / likeness descriptor for the matched subject
+      if (appearance) {
+        if (!track.appearanceDescriptor) {
+          track.appearanceDescriptor = appearance.slice();
+        } else {
+          const blend = this.appearanceBlend;
+          const desc = track.appearanceDescriptor;
+          for (let k = 0; k < desc.length && k < appearance.length; k++) {
+            desc[k] = blend * appearance[k] + (1 - blend) * desc[k];
+          }
+          // Re-normalize
+          let norm = 0;
+          for (let k = 0; k < desc.length; k++) norm += desc[k] * desc[k];
+          norm = Math.sqrt(norm);
+          if (norm > 1e-6) {
+            for (let k = 0; k < desc.length; k++) desc[k] /= norm;
+          }
+        }
+      }
+
       track.lastSeen = now;
       track.missedFrames = 0;
     }
@@ -517,6 +597,7 @@ class MotionTracker {
     for (let i = 0; i < boxes.length; i++) {
       if (assignments[i]) continue;
       const box = boxes[i];
+      const appearance = descriptors ? descriptors[i] : null;
 
       // Find most similar existing subject (even if inactive or already matched)
       let mostSimilar = null;
@@ -536,7 +617,7 @@ class MotionTracker {
           h: s.h,
         };
 
-        const similarity = this._computeSimilarity(box, subjBox);
+        const similarity = this._computeSimilarity(box, subjBox, appearance, s);
         if (similarity > bestSimilarity) {
           bestSimilarity = similarity;
           mostSimilar = s;
@@ -550,8 +631,8 @@ class MotionTracker {
       }
 
       // Use a stricter similarity threshold so different people are less likely
-      // to be merged into the same subject.
-      const similarityThreshold = 0.92;
+      // to be merged into the same subject. Appearance must also be close.
+      const similarityThreshold = 0.9;
 
       // 1) If very similar to an existing subject, merge into it instead of creating new
       if (mostSimilar && bestSimilarity > similarityThreshold) {
@@ -562,6 +643,25 @@ class MotionTracker {
         mostSimilar.h = alpha * box.h + (1 - alpha) * mostSimilar.h;
 
         this._enforceHumanMemoryBox(mostSimilar);
+
+        // Update appearance when we aggressively reuse a subject
+        if (appearance) {
+          if (!mostSimilar.appearanceDescriptor) {
+            mostSimilar.appearanceDescriptor = appearance.slice();
+          } else {
+            const blend = this.appearanceBlend;
+            const desc = mostSimilar.appearanceDescriptor;
+            for (let k = 0; k < desc.length && k < appearance.length; k++) {
+              desc[k] = blend * appearance[k] + (1 - blend) * desc[k];
+            }
+            let norm = 0;
+            for (let k = 0; k < desc.length; k++) norm += desc[k] * desc[k];
+            norm = Math.sqrt(norm);
+            if (norm > 1e-6) {
+              for (let k = 0; k < desc.length; k++) desc[k] /= norm;
+            }
+          }
+        }
 
         mostSimilar.lastSeen = now;
         mostSimilar.missedFrames = 0;
@@ -576,7 +676,7 @@ class MotionTracker {
       // 3) If this detection is spatially close to any known subject, treat it as that subject,
       // but require strong similarity so different people are not merged.
       const proximityLimit = this.matchDistance * 0.6;
-      if (closestSubject && closestDist < proximityLimit && bestSimilarity > 0.6) {
+      if (closestSubject && closestDist < proximityLimit && bestSimilarity > 0.7) {
         const s = closestSubject;
         const alpha = 0.65;
         s.x = alpha * box.x + (1 - alpha) * s.x;
@@ -585,6 +685,24 @@ class MotionTracker {
         s.h = alpha * box.h + (1 - alpha) * s.h;
 
         this._enforceHumanMemoryBox(s);
+
+        if (appearance) {
+          if (!s.appearanceDescriptor) {
+            s.appearanceDescriptor = appearance.slice();
+          } else {
+            const blend = this.appearanceBlend;
+            const desc = s.appearanceDescriptor;
+            for (let k = 0; k < desc.length && k < appearance.length; k++) {
+              desc[k] = blend * appearance[k] + (1 - blend) * desc[k];
+            }
+            let norm = 0;
+            for (let k = 0; k < desc.length; k++) norm += desc[k] * desc[k];
+            norm = Math.sqrt(norm);
+            if (norm > 1e-6) {
+              for (let k = 0; k < desc.length; k++) desc[k] /= norm;
+            }
+          }
+        }
 
         s.lastSeen = now;
         s.missedFrames = 0;
@@ -599,7 +717,7 @@ class MotionTracker {
     }
 
     // Promote any sufficiently strong pending detections to full subjects
-    this._promotePendingDetections(now);
+    this._promotePendingDetections(now, frame);
 
     // Mark missed tracks
     // Track how many frames in a row have zero detections
@@ -723,7 +841,7 @@ class MotionTracker {
     return Math.sqrt(dx * dx + dy * dy);
   }
 
-  _computeSimilarity(box, subject) {
+  _computeSimilarity(box, subject, appearanceBox, subjectWithAppearance) {
     // Combine spatial proximity and shape similarity
     const dist = this._boxDistance(box, subject);
     const maxDist = Math.max(this.width, this.height) * 0.5;
@@ -741,8 +859,24 @@ class MotionTracker {
     // IoU also helps
     const iou = this._iou(box, subject);
 
-    // Weighted combination
-    return distScore * 0.4 + aspectSim * 0.2 + areaSim * 0.2 + iou * 0.2;
+    // Appearance similarity (cosine) if we have descriptors
+    let appearanceSim = 0;
+    const subjDesc = subjectWithAppearance && subjectWithAppearance.appearanceDescriptor;
+    if (appearanceBox && subjDesc && appearanceBox.length === subjDesc.length) {
+      let dot = 0;
+      for (let i = 0; i < subjDesc.length; i++) {
+        dot += appearanceBox[i] * subjDesc[i];
+      }
+      // clamp to [0,1]
+      appearanceSim = Math.max(0, Math.min(1, dot));
+    }
+
+    // Weighted combination – appearance heavily weighted when available
+    const geomPart = distScore * 0.35 + aspectSim * 0.15 + areaSim * 0.15 + iou * 0.15;
+    const appearanceWeight = appearanceBox && subjDesc ? 0.4 : 0;
+    const geomWeight = 1 - appearanceWeight;
+
+    return geomPart * geomWeight + appearanceSim * appearanceWeight;
   }
 
   _iou(a, b) {
@@ -817,7 +951,7 @@ class MotionTracker {
     }
   }
 
-  _promotePendingDetections(now) {
+  _promotePendingDetections(now, frame) {
     if (!this.pendingDetections.length) return;
 
     const frameArea = this.width * this.height;
@@ -916,6 +1050,20 @@ class MotionTracker {
         continue;
       }
 
+      // Compute an initial appearance descriptor for the new subject if we still have the frame
+      let appearanceDescriptor = null;
+      if (frame) {
+        const scaleX = this.procWidth / this.width;
+        const scaleY = this.procHeight / this.height;
+        const procBox = {
+          x: newX * scaleX,
+          y: newY * scaleY,
+          w: newW * scaleX,
+          h: newH * scaleY,
+        };
+        appearanceDescriptor = this._computeAppearanceDescriptor(procBox, frame);
+      }
+
       const subject = {
         id: this.nextId++,
         x: newX,
@@ -934,6 +1082,8 @@ class MotionTracker {
         // Track the perceived center of the person for stable centering
         centerX: newX + newW / 2,
         centerY: newY + newH / 2,
+        // Likeness descriptor
+        appearanceDescriptor,
       };
 
       this.subjects.push(subject);
