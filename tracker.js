@@ -548,8 +548,9 @@ class MotionTracker {
 
       // If there's only one active subject, be extremely aggressive about assigning to it
       // (assume all detections are just different parts/states of that same person)
-      const singlePersonMode = activeSubjects.length === 1;
-      const similarityThreshold = singlePersonMode ? 0.25 : 0.65;
+      // Use a stricter similarity threshold so different people are less likely
+      // to be merged into the same subject.
+      const similarityThreshold = 0.8;
 
       // 1) If very similar to an existing subject, merge into it instead of creating new
       if (mostSimilar && bestSimilarity > similarityThreshold) {
@@ -567,27 +568,14 @@ class MotionTracker {
         continue;
       }
 
-      // 2) In single person mode, never create new subjects – force-assign to the only active one
-      if (singlePersonMode && activeSubjects.length > 0) {
-        const s = activeSubjects[0];
-        const alpha = 0.6;
-        s.x = alpha * box.x + (1 - alpha) * s.x;
-        s.y = alpha * box.y + (1 - alpha) * s.y;
-        s.w = alpha * box.w + (1 - alpha) * s.w;
-        s.h = alpha * box.h + (1 - alpha) * s.h;
-
-        this._enforceHumanMemoryBox(s);
-
-        s.lastSeen = now;
-        s.missedFrames = 0;
-        s.active = true;
-        continue;
-      }
+      // 2) Previously, in "single person mode" we force-assigned all detections
+      // to the one active subject; this is disabled to avoid merging different
+      // people into the same ID.
 
       // 3) If this detection is spatially close to any known subject, treat it as that subject,
-      // even if similarity is not very high (avoid inventing new people for small box changes).
-      const proximityLimit = this.matchDistance * 1.5;
-      if (closestSubject && closestDist < proximityLimit) {
+      // but require some similarity so different people are less likely to be merged.
+      const proximityLimit = this.matchDistance * 0.9;
+      if (closestSubject && closestDist < proximityLimit && bestSimilarity > 0.3) {
         const s = closestSubject;
         const alpha = 0.65;
         s.x = alpha * box.x + (1 - alpha) * s.x;
