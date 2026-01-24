@@ -672,9 +672,34 @@ class MotionTracker {
         const iou = this._iou(a, b);
         const dist = this._boxDistance(a, b);
         const proximityThresh = Math.max(a.w, a.h) * 1.1;
-        
-        // Mark as duplicate only if strongly overlapping AND very close
-        if (iou > 0.6 && dist < proximityThresh) {
+
+        const ax1 = a.x;
+        const ay1 = a.y;
+        const ax2 = a.x + a.w;
+        const ay2 = a.y + a.h;
+        const bx1 = b.x;
+        const by1 = b.y;
+        const bx2 = b.x + b.w;
+        const by2 = b.y + b.h;
+        const bcx = b.x + b.w / 2;
+        const bcy = b.y + b.h / 2;
+        const centerInside =
+          bcx >= ax1 && bcx <= ax2 && bcy >= ay1 && bcy <= ay2;
+
+        const areaA = a.w * a.h;
+        const areaB = b.w * b.h;
+        const areaRatio = Math.min(areaA, areaB) / Math.max(areaA, areaB);
+
+        // Mark as duplicate if boxes are clearly on the same physical person:
+        // - decent overlap OR one center inside the other
+        // - reasonably similar size
+        // - centers close in space
+        const samePerson =
+          ((iou > 0.35 || centerInside) &&
+            areaRatio > 0.35 &&
+            dist < proximityThresh);
+
+        if (samePerson) {
           // b is newer (started later), mark as duplicate of a
           toDisable.add(b.id);
         }
@@ -839,6 +864,57 @@ class MotionTracker {
       if (newY < 0) newY = 0;
       if (newX + newW > this.width) newX = this.width - newW;
       if (newY + newH > this.height) newY = this.height - newH;
+
+      // Before creating a brand new subject, check if this region
+      // clearly belongs to an existing one (same physical person).
+      const candidateBox = { x: newX, y: newY, w: newW, h: newH };
+      let reusedExisting = false;
+
+      for (const s of this.subjects) {
+        if (!s.active) continue;
+
+        const iou = this._iou(candidateBox, s);
+        const dist = this._boxDistance(candidateBox, s);
+        const proximityThresh = Math.max(s.w, s.h) * 1.2;
+
+        const cxS = s.x + s.w / 2;
+        const cyS = s.y + s.h / 2;
+        const centerInside =
+          cxS >= candidateBox.x &&
+          cxS <= candidateBox.x + candidateBox.w &&
+          cyS >= candidateBox.y &&
+          cyS <= candidateBox.y + candidateBox.h;
+
+        const areaA = candidateBox.w * candidateBox.h;
+        const areaB = s.w * s.h;
+        const areaRatio = Math.min(areaA, areaB) / Math.max(areaA, areaB);
+
+        const samePerson =
+          ((iou > 0.3 || centerInside) &&
+            areaRatio > 0.35 &&
+            dist < proximityThresh);
+
+        if (samePerson) {
+          // Merge this pending region into the existing subject instead
+          const alpha = 0.7;
+          s.x = alpha * candidateBox.x + (1 - alpha) * s.x;
+          s.y = alpha * candidateBox.y + (1 - alpha) * s.y;
+          s.w = alpha * candidateBox.w + (1 - alpha) * s.w;
+          s.h = alpha * candidateBox.h + (1 - alpha) * s.h;
+
+          this._enforceHumanMemoryBox(s);
+
+          s.lastSeen = now;
+          s.missedFrames = 0;
+          s.active = true;
+          reusedExisting = true;
+          break;
+        }
+      }
+
+      if (reusedExisting) {
+        continue;
+      }
 
       const subject = {
         id: this.nextId++,
